@@ -24,8 +24,10 @@ function getPrisma(): PrismaClient {
   return globalForPrisma.prisma;
 }
 
-// Local JSON fallback store for zero-config instant trial on localhost
-const LOCAL_DB_PATH = path.join(process.cwd(), ".data", "mededu-db.json");
+// Local JSON fallback store for zero-config instant trial on localhost (or /tmp on Vercel before DATABASE_URL is set)
+const LOCAL_DB_PATH = process.env.VERCEL
+  ? path.join("/tmp", "mededu-db.json")
+  : path.join(process.cwd(), ".data", "mededu-db.json");
 
 interface LocalDbData {
   staff: StaffMember[];

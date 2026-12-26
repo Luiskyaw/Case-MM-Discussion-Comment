@@ -1,0 +1,118 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  name         String
+  role         String   @default("ADMIN")
+  createdAt    DateTime @default(now())
+}
+
+model Staff {
+  id              String   @id @default(cuid())
+  employeeId      String   @unique
+  name            String
+  role            String   // CHIEF | VS | NP | RESIDENT
+  department      String   // INTERNAL | SURGERY | OTHER
+  subspecialty    String   @default("")
+  email           String   @default("")
+  active          Boolean  @default(true)
+  preferencesJson String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model MeetingSession {
+  id                    String               @id @default(cuid())
+  accessToken           String               @unique
+  type                  String               // MORNING_INTERNAL | MORNING_SURGERY | CASE_CONFERENCE | JOURNAL_CLUB | MM_CONFERENCE | GRAND_ROUND | HOSPITAL_LECTURE
+  department            String               // INTERNAL | SURGERY | ALL
+  title                 String
+  date                  String               // YYYY-MM-DD
+  startTime             String               // HH:mm
+  endTime               String               // HH:mm
+  location              String
+  locked                Boolean              @default(false)
+  status                String               @default("SCHEDULED") // SCHEDULED | LIST_READY | CASE_SELECTED | DISCUSSION_SUBMITTED | SUMMARY_ATTACHED | COMPLETED
+  hostId                String?
+  hostName              String               @default("")
+  presenterId           String?
+  presenterName         String               @default("")
+  // Case & Morning Meeting fields (De-identified during cloud trial)
+  patientChartNo        String               @default("")
+  patientBedNo          String               @default("")
+  patientDiagnosis      String               @default("")
+  // Journal Club fields
+  journalTitle          String               @default("")
+  articleTitle          String               @default("")
+  journalDate           String               @default("")
+  // Grand Round & Hospital Lecture fields
+  lectureTopic          String               @default("")
+  speakerAffiliation    String               @default("")
+  // M&M specific fields
+  mmCategory            String               @default("") // MORTALITY | MORBIDITY
+  mmRootCause           String               @default("")
+  mmImprovement         String               @default("")
+  isConfidential        Boolean              @default(false)
+  // Assignment, Case Summary & Review fields
+  discussionText        String               @default("")
+  discussionAuthorId    String?
+  discussionAuthorName  String               @default("")
+  discussionSubmittedAt DateTime?
+  caseSummaryFileName   String               @default("")
+  caseSummaryFileData   String               @default("") // Base64 PDF or storage URL
+  caseSummaryText       String               @default("")
+  hostComment           String               @default("")
+  hostRating            String               @default("")
+  hostSignatureData     String               @default("") // Base64 PNG
+  hostReviewedAt        DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  inpatients            InpatientCandidate[]
+  attendances           AttendanceRecord[]
+
+  @@index([date])
+  @@index([type])
+}
+
+model InpatientCandidate {
+  id            String         @id @default(cuid())
+  sessionId     String
+  session       MeetingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  chartNo       String
+  bedNo         String
+  department    String         // INTERNAL | SURGERY | OTHER
+  attendingName String
+  diagnosis     String
+  admitDays     Int            @default(1)
+  caregiverName String         @default("")
+  selected      Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+
+  @@index([sessionId])
+}
+
+model AttendanceRecord {
+  id            String         @id @default(cuid())
+  sessionId     String
+  session       MeetingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  staffId       String?
+  name          String
+  role          String         // CHIEF | VS | NP | RESIDENT | GUEST
+  department    String         @default("")
+  signatureData String         @default("") // Base64 PNG
+  signedAt      DateTime       @default(now())
+  method        String         @default("QR") // QR | KIOSK | ADMIN_MANUAL
+  note          String         @default("")
+
+  @@index([sessionId])
+}

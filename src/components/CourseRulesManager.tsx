@@ -4,11 +4,14 @@ import React, { useState } from "react";
 import {
   BookMarked,
   DatabaseZap,
+  Plus,
   Save,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
 import {
+  COLOR_THEMES,
   CourseFrequency,
   CourseRule,
   DEPARTMENT_LABELS,
@@ -42,6 +45,95 @@ export default function CourseRulesManager({
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState("");
   const [showSignInPicker, setShowSignInPicker] = useState(false);
+  const [showAddCourseModal, setShowAddCourseModal] = useState(false);
+  const [newCourse, setNewCourse] = useState({
+    name: "",
+    shortName: "",
+    workflowModel: "CASE" as CourseRule["workflowModel"],
+    frequency: "MONTHLY" as CourseFrequency,
+    department: "ALL" as CourseRule["department"],
+    defaultDayOfWeek: 3,
+    defaultWeekOfMonth: 1,
+    defaultStartTime: "12:30",
+    defaultEndTime: "13:30",
+    defaultLocation: "第一會議室",
+    colorKey: "sky",
+    description: "",
+    participantsDesc: "",
+    rotationDoctorsText: "",
+  });
+
+  const handleCreateNewCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCourse.name.trim()) return;
+    const typeCode = `CUSTOM_${Date.now().toString(36).toUpperCase()}`;
+    const freqLabel =
+      FREQ_OPTIONS.find((o) => o.value === newCourse.frequency)?.label || "每月一次";
+    const rule: CourseRule = {
+      type: typeCode,
+      name: newCourse.name.trim(),
+      shortName: newCourse.shortName.trim() || newCourse.name.trim().slice(0, 6),
+      workflowModel: newCourse.workflowModel,
+      description: newCourse.description.trim(),
+      frequency: newCourse.frequency,
+      frequencyLabel: freqLabel,
+      department: newCourse.department,
+      defaultDayOfWeek: newCourse.defaultDayOfWeek,
+      defaultWeekOfMonth: newCourse.defaultWeekOfMonth,
+      defaultStartTime: newCourse.defaultStartTime,
+      defaultEndTime: newCourse.defaultEndTime,
+      defaultLocation: newCourse.defaultLocation.trim() || "第一會議室",
+      participantsDesc: newCourse.participantsDesc.trim(),
+      rotationDoctors: newCourse.rotationDoctorsText
+        .split(/[、,，\n]/)
+        .map((s) => s.replace(/主任|醫師|副院長/g, "").trim())
+        .filter(Boolean),
+      defaultSignInIds: [],
+      skillNotes: "",
+      colorKey: newCourse.colorKey,
+      enabled: true,
+    };
+    const res = await fetch("/api/course-rules", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rule }),
+    });
+    if (res.ok) {
+      setShowAddCourseModal(false);
+      setNewCourse({
+        name: "",
+        shortName: "",
+        workflowModel: "CASE",
+        frequency: "MONTHLY",
+        department: "ALL",
+        defaultDayOfWeek: 3,
+        defaultWeekOfMonth: 1,
+        defaultStartTime: "12:30",
+        defaultEndTime: "13:30",
+        defaultLocation: "第一會議室",
+        colorKey: "sky",
+        description: "",
+        participantsDesc: "",
+        rotationDoctorsText: "",
+      });
+      await onRefresh();
+      setSelectedType(typeCode);
+      setMsg(`已新增課程類別「${rule.name}」，並自動加入排課月曆與自動排課清單！`);
+      setTimeout(() => setMsg(""), 4000);
+    }
+  };
+
+  const handleDeleteCourseRule = async () => {
+    if (!current) return;
+    if (!confirm(`確定要刪除課程類別「${current.name}」嗎？（已排入月曆的歷史場次不會被刪除）`)) return;
+    const res = await fetch(`/api/course-rules?type=${encodeURIComponent(current.type)}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      await onRefresh();
+      setMsg(`已刪除課程類別「${current.name}」`);
+    }
+  };
 
   React.useEffect(() => {
     setLocalRules(rules);
@@ -120,15 +212,25 @@ export default function CourseRulesManager({
             這裡留存大千綜合醫院全部 18 種課程的規定、頻率、輪序醫師與預設簽到名單。每次手動修改並儲存後，自動排課引擎都會立即套用最新規則！
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleImportDaChien}
-          disabled={syncing}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
-        >
-          <DatabaseZap className="h-4 w-4" />
-          {syncing ? "匯入中..." : "一鍵同步大千醫院 Excel 完整 18 課程與名單"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAddCourseModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-sky-700"
+          >
+            <Plus className="h-4 w-4" />
+            新增新類別課程
+          </button>
+          <button
+            type="button"
+            onClick={handleImportDaChien}
+            disabled={syncing}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+          >
+            <DatabaseZap className="h-4 w-4" />
+            {syncing ? "匯入中..." : "一鍵同步大千醫院 Excel 完整 18 課程與名單"}
+          </button>
+        </div>
       </div>
 
       {msg && (
@@ -196,6 +298,16 @@ export default function CourseRulesManager({
                   <Save className="h-4 w-4" />
                   {saving ? "儲存中..." : "儲存此課程規定"}
                 </button>
+                {current.type.startsWith("CUSTOM_") && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteCourseRule}
+                    className="rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
+                    title="刪除此自訂課程類別"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -346,6 +458,205 @@ export default function CourseRulesManager({
           </div>
         )}
       </div>
+
+      {/* Add New Course Category Modal */}
+      {showAddCourseModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
+          <form
+            onSubmit={handleCreateNewCourse}
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">新增新類別課程（自動加入排課月曆與排課引擎）</h3>
+              <button
+                type="button"
+                onClick={() => setShowAddCourseModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-sm">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">課程全稱 *</label>
+                  <input
+                    required
+                    value={newCourse.name}
+                    onChange={(e) => setNewCourse({ ...newCourse, name: e.target.value })}
+                    placeholder="例如：兒科個案討論會、安寧共照研討會"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">簡稱（顯示於月曆標籤）</label>
+                  <input
+                    value={newCourse.shortName}
+                    onChange={(e) => setNewCourse({ ...newCourse, shortName: e.target.value })}
+                    placeholder="例如：兒科個案"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">作業流程模式</label>
+                  <select
+                    value={newCourse.workflowModel}
+                    onChange={(e) =>
+                      setNewCourse({
+                        ...newCourse,
+                        workflowModel: e.target.value as CourseRule["workflowModel"],
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                  >
+                    <option value="CASE">個案討論／晨會型（病歷號/診斷）</option>
+                    <option value="JOURNAL">雜誌研讀型（期刊/論文）</option>
+                    <option value="LECTURE">演講活動型（講題/講師）</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">舉辦頻率</label>
+                  <select
+                    value={newCourse.frequency}
+                    onChange={(e) =>
+                      setNewCourse({ ...newCourse, frequency: e.target.value as CourseFrequency })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                  >
+                    {FREQ_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">歸屬科系</label>
+                  <select
+                    value={newCourse.department}
+                    onChange={(e) =>
+                      setNewCourse({
+                        ...newCourse,
+                        department: e.target.value as CourseRule["department"],
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                  >
+                    {Object.entries(DEPARTMENT_LABELS).map(([k, lbl]) => (
+                      <option key={k} value={k}>
+                        {lbl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">預設星期</label>
+                  <select
+                    value={newCourse.defaultDayOfWeek}
+                    onChange={(e) =>
+                      setNewCourse({ ...newCourse, defaultDayOfWeek: Number(e.target.value) })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  >
+                    {[1, 2, 3, 4, 5].map((d) => (
+                      <option key={d} value={d}>
+                        {WEEKDAY_LABELS[d]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">開始時間</label>
+                  <input
+                    type="time"
+                    value={newCourse.defaultStartTime}
+                    onChange={(e) => setNewCourse({ ...newCourse, defaultStartTime: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">結束時間</label>
+                  <input
+                    type="time"
+                    value={newCourse.defaultEndTime}
+                    onChange={(e) => setNewCourse({ ...newCourse, defaultEndTime: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">標籤顏色</label>
+                  <select
+                    value={newCourse.colorKey}
+                    onChange={(e) => setNewCourse({ ...newCourse, colorKey: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  >
+                    {Object.keys(COLOR_THEMES).map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">預設會議地點</label>
+                <input
+                  value={newCourse.defaultLocation}
+                  onChange={(e) => setNewCourse({ ...newCourse, defaultLocation: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">課程說明與規定</label>
+                <textarea
+                  rows={2}
+                  value={newCourse.description}
+                  onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
+                  placeholder="例如：每月第一週週三中午討論，提前兩週挑選個案..."
+                  className="w-full rounded-lg border border-slate-300 p-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">輪序主持醫師（以頓號或逗號分隔）</label>
+                <input
+                  value={newCourse.rotationDoctorsText}
+                  onChange={(e) =>
+                    setNewCourse({ ...newCourse, rotationDoctorsText: e.target.value })
+                  }
+                  placeholder="例如：李明彰、陳志勇（可留空之後再補）"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowAddCourseModal(false)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-600"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-sky-600 px-5 py-2 text-sm font-bold text-white hover:bg-sky-700"
+              >
+                新增並加入排課清單
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Sign-in Roster Picker Modal */}
       {showSignInPicker && current && (

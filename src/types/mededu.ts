@@ -11,7 +11,7 @@ export type Department =
   | "OTHER"
   | "ALL";
 
-export type MeetingType =
+export type BuiltInMeetingType =
   | "MORNING_INTERNAL"
   | "CASE_INTERNAL"
   | "JOURNAL_INTERNAL"
@@ -30,6 +30,8 @@ export type MeetingType =
   | "CHART_WRITING"
   | "GRAND_ROUND"
   | "HOSPITAL_LECTURE";
+
+export type MeetingType = BuiltInMeetingType | (string & {});
 
 export type CourseFrequency = "WEEKLY" | "MONTHLY" | "QUARTERLY" | "SEMIANNUAL" | "AD_HOC";
 
@@ -253,7 +255,7 @@ function makeConfig(
   };
 }
 
-export const MEETING_TYPES: Record<MeetingType, MeetingTypeConfig> = {
+export const MEETING_TYPES: Record<BuiltInMeetingType, MeetingTypeConfig> = {
   MORNING_INTERNAL: makeConfig("MORNING_INTERNAL", "大內科晨會", "大內晨會", "CASE", "sky", 2, "07:30", "08:30", "第一會議室", "每週一次", "課前列印、討論三天內住院病人"),
   CASE_INTERNAL: makeConfig("CASE_INTERNAL", "內科個案討論會", "內科個案", "CASE", "indigo", 3, "07:30", "08:30", "第一會議室", "每週一次", "課前列印、討論主持醫師該科住院病人或有醫師會先挑好"),
   JOURNAL_INTERNAL: makeConfig("JOURNAL_INTERNAL", "內科雜誌研讀會", "內科雜誌", "JOURNAL", "amber", 4, "07:30", "08:30", "教研討論室 A", "每週一次", "於一個月前由主持醫師挑選近1年雜誌，最遠不超過2年"),
@@ -276,11 +278,27 @@ export const MEETING_TYPES: Record<MeetingType, MeetingTypeConfig> = {
 
 export const MEETING_TYPE_LIST: MeetingTypeConfig[] = Object.values(MEETING_TYPES);
 
-export function getMeetingConfig(type: string): MeetingTypeConfig {
+export function getMeetingConfig(type: string, rules?: CourseRule[]): MeetingTypeConfig {
+  const customRule = rules?.find((r) => r.type === type);
+  if (customRule) {
+    return makeConfig(
+      customRule.type,
+      customRule.name,
+      customRule.shortName || customRule.name,
+      customRule.workflowModel,
+      customRule.colorKey || "sky",
+      customRule.defaultDayOfWeek,
+      customRule.defaultStartTime,
+      customRule.defaultEndTime,
+      customRule.defaultLocation,
+      customRule.frequencyLabel,
+      customRule.description
+    );
+  }
   return (
-    MEETING_TYPES[type as MeetingType] ||
+    MEETING_TYPES[type as BuiltInMeetingType] ||
     makeConfig(
-      "CASE_INTERNAL",
+      type,
       type,
       type,
       "CASE",
@@ -289,7 +307,7 @@ export function getMeetingConfig(type: string): MeetingTypeConfig {
       "07:30",
       "08:30",
       "第一會議室",
-      "每週一次",
+      "每月一次",
       ""
     )
   );

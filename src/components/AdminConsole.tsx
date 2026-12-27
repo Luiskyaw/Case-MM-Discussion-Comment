@@ -320,8 +320,8 @@ export default function AdminConsole() {
                 onChange={(e) => setFilterType(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
               >
-                <option value="ALL">全部 18 種課程</option>
-                {MEETING_TYPE_LIST.map((m) => (
+                <option value="ALL">全部 {rules.length || MEETING_TYPE_LIST.length} 種課程</option>
+                {(rules.length > 0 ? rules.map((r) => getMeetingConfig(r.type, rules)) : MEETING_TYPE_LIST).map((m) => (
                   <option key={m.type} value={m.type}>
                     {m.label}
                   </option>
@@ -343,7 +343,7 @@ export default function AdminConsole() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredSessions.map((s) => {
-                    const cfg = getMeetingConfig(s.type);
+                    const cfg = getMeetingConfig(s.type, rules);
                     return (
                       <tr key={s.id} className="hover:bg-slate-50/70">
                         <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">
@@ -475,7 +475,7 @@ export default function AdminConsole() {
         )}
 
         {activeTab === "ROSTER" && (
-          <RosterGrid staff={staff} onRefresh={loadData} />
+          <RosterGrid staff={staff} rules={rules} onRefresh={loadData} />
         )}
 
         {activeTab === "INTEGRATION" && (

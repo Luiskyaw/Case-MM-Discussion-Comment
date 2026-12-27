@@ -563,6 +563,30 @@ export async function replaceUnlockedMonthSessions(
   }
 }
 
+export async function deleteCourseRule(type: string): Promise<void> {
+  if (!usePostgres()) {
+    const db = readLocalDb();
+    db.courseRules = db.courseRules.filter((r) => r.type !== type);
+    writeLocalDb(db);
+    return;
+  }
+  await getPrisma().courseRule.delete({ where: { type } });
+}
+
+export async function deleteMonthSessions(monthPrefix: string): Promise<number> {
+  if (!usePostgres()) {
+    const db = readLocalDb();
+    const before = db.sessions.length;
+    db.sessions = db.sessions.filter((s) => !s.date.startsWith(monthPrefix));
+    writeLocalDb(db);
+    return before - db.sessions.length;
+  }
+  const res = await getPrisma().meetingSession.deleteMany({
+    where: { date: { startsWith: monthPrefix } },
+  });
+  return res.count;
+}
+
 export async function deleteSession(id: string): Promise<void> {
   if (!usePostgres()) {
     const db = readLocalDb();

@@ -10,7 +10,9 @@ import {
   X,
 } from "lucide-react";
 import {
+  CourseRule,
   DEPARTMENT_LABELS,
+  getMeetingConfig,
   MEETING_TYPE_LIST,
   MeetingType,
   ROLE_LABELS,
@@ -20,10 +22,15 @@ import {
 
 interface RosterGridProps {
   staff: StaffMember[];
+  rules?: CourseRule[];
   onRefresh: () => Promise<void>;
 }
 
-export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
+export default function RosterGrid({ staff, rules, onRefresh }: RosterGridProps) {
+  const courseChoices =
+    rules && rules.length > 0
+      ? rules.map((r) => getMeetingConfig(r.type, rules))
+      : MEETING_TYPE_LIST;
   const [rows, setRows] = useState<StaffMember[]>(staff);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -413,7 +420,7 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
                   自動排課「該主持／優先主持」的會議類型
                 </label>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                  {MEETING_TYPE_LIST.map((mt) => {
+                  {courseChoices.map((mt) => {
                     const active = prefTarget.preferences.preferredTypes.includes(mt.type);
                     return (
                       <button
@@ -438,7 +445,7 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
                   自動排課「排除主持」的會議類型（僅自動排課排除，仍可手動排課）
                 </label>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                  {MEETING_TYPE_LIST.map((mt) => {
+                  {courseChoices.map((mt) => {
                     const active = prefTarget.preferences.excludeTypes.includes(mt.type);
                     return (
                       <button

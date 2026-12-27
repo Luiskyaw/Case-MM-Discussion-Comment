@@ -57,6 +57,27 @@ export default function ScheduleCalendar({
   const [swapSourceId, setSwapSourceId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showDeleteMonthModal, setShowDeleteMonthModal] = useState(false);
+  const [deletingMonth, setDeletingMonth] = useState(false);
+
+  const courseConfigs = useMemo(() => {
+    if (rules && rules.length > 0) {
+      return rules.map((r) => getMeetingConfig(r.type, rules));
+    }
+    return MEETING_TYPE_LIST;
+  }, [rules]);
+
+  const handleConfirmDeleteMonth = async () => {
+    setDeletingMonth(true);
+    const res = await fetch(`/api/sessions?month=${monthPrefix}`, { method: "DELETE" });
+    setDeletingMonth(false);
+    setShowDeleteMonthModal(false);
+    if (res.ok) {
+      const d = await res.json();
+      await onRefresh();
+      setAutoMessage(`已刪除 ${year} 年 ${month} 月全部課程（共 ${d.deletedCount} 場）。`);
+    }
+  };
 
   // #4 Single course type history-to-future timeline view
   const [selectedCourseType, setSelectedCourseType] = useState<MeetingType | null>(null);
@@ -324,6 +345,16 @@ export default function ScheduleCalendar({
             <Download className="h-4 w-4" />
             匯出本月 Excel
           </a>
+
+          <button
+            type="button"
+            onClick={() => setShowDeleteMonthModal(true)}
+            disabled={sessions.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+          >
+            <Trash2 className="h-4 w-4" />
+            一鍵刪除本月課程
+          </button>
         </div>
       </div>
 
@@ -346,7 +377,7 @@ export default function ScheduleCalendar({
           )}
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {MEETING_TYPE_LIST.map((m) => {
+          {courseConfigs.map((m) => {
             const active = selectedCourseType === m.type;
             return (
               <button
@@ -380,7 +411,7 @@ export default function ScheduleCalendar({
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-lg font-bold text-slate-900">
-                {getMeetingConfig(selectedCourseType).label} — 歷年到未來完整排課總表
+                {getMeetingConfig(selectedCourseType, rules).label} — 歷年到未來完整排課總表
               </h3>
               <p className="text-xs text-slate-500">
                 共 {courseHistorySessions.length} 場紀錄（按日期由過去到未來排列）
@@ -537,7 +568,7 @@ export default function ScheduleCalendar({
 
                     <div className="space-y-1.5">
                       {daySessions.map((s) => {
-                        const cfg = getMeetingConfig(s.type);
+                        const cfg = getMeetingConfig(s.type, rules);
                         const warns = conflicts[s.id] || [];
                         const isSelectedSwap = swapSourceId === s.id;
                         const cardInner = (
@@ -653,13 +684,15 @@ export default function ScheduleCalendar({
             <div className="mt-4 space-y-3 text-sm">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block font-medium text-slate-700">課程類別（18種）</label>
+                  <label className="mb-1 block font-medium text-slate-700">
+                    課程類別（共 {courseConfigs.length} 種）
+                  </label>
                   <select
                     value={newForm.type}
                     onChange={(e) => {
                       const t = e.target.value as MeetingType;
                       const rule = rules.find((r) => r.type === t);
-                      const cfg = getMeetingConfig(t);
+                      const cfg = getMeetingConfig(t, rules);
                       setNewForm((f) => ({
                         ...f,
                         type: t,
@@ -672,7 +705,7 @@ export default function ScheduleCalendar({
                     }}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                   >
-                    {MEETING_TYPE_LIST.map((m) => (
+                    {courseConfigs.map((m) => (
                       <option key={m.type} value={m.type}>
                         {m.label}
                       </option>
@@ -809,6 +842,46 @@ export default function ScheduleCalendar({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Red Warning Modal: Delete Entire Month Sessions */}
+      {showDeleteMonthModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4">
+          <div className="w-full max-w-md rounded-2xl border-2 border-rose-500 bg-white p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-600">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-rose-700">
+                  確定刪除整月份的課程嗎？
+                </h3>
+                <p className="mt-1.5 text-sm text-slate-700">
+                  此操作將一次清空 <strong>{year} 年 {month} 月</strong> 的全部{" "}
+                  <strong className="text-rose-700">{sessions.length} 場</strong> 課程（包含已鎖定場次及其簽到與作業資料），刪除後無法復原！
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2.5 border-t border-rose-100 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowDeleteMonthModal(false)}
+                disabled={deletingMonth}
+                className="rounded-lg border border-slate-300 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteMonth}
+                disabled={deletingMonth}
+                className="rounded-lg bg-rose-600 px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deletingMonth ? "刪除中..." : "確定"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

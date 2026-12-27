@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  deleteMonthSessions,
   getSessionByIdOrToken,
   listCourseRules,
   listSessions,
@@ -156,5 +157,22 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ error: e.message || "調整排課失敗" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  if (!(await isAdminAuthenticated())) {
+    return NextResponse.json({ error: "需要教研部管理員權限" }, { status: 401 });
+  }
+  try {
+    const { searchParams } = new URL(req.url);
+    const month = searchParams.get("month");
+    if (!month || !/^\d{4}-\d{2}$/.test(month)) {
+      return NextResponse.json({ error: "請提供有效的月份格式 (YYYY-MM)" }, { status: 400 });
+    }
+    const deletedCount = await deleteMonthSessions(month);
+    return NextResponse.json({ ok: true, deletedCount });
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message || "刪除整月課程失敗" }, { status: 500 });
   }
 }

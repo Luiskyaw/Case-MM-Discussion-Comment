@@ -110,13 +110,22 @@ export default function RosterGrid({ staff, rules, onRefresh }: RosterGridProps)
   };
 
   const filtered = rows.filter((r) => {
-    const deptOk = filterDept === "ALL" || r.department === filterDept;
+    let catOk = true;
+    if (filterDept === "ALL") catOk = true;
+    else if (filterDept === "ALL_NP") catOk = r.role === "NP";
+    else if (filterDept === "INTERNAL_NP") catOk = r.role === "NP" && r.department === "INTERNAL";
+    else if (filterDept === "SURGERY_NP") catOk = r.role === "NP" && r.department === "SURGERY";
+    else if (filterDept === "ALL_DOCTORS") catOk = r.role === "VP" || r.role === "CHIEF" || r.role === "VS";
+    else if (filterDept === "ROLE_VP") catOk = r.role === "VP";
+    else if (filterDept === "ROLE_CHIEF") catOk = r.role === "CHIEF";
+    else catOk = r.department === filterDept;
+
     const searchOk =
       !search.trim() ||
       r.name.includes(search.trim()) ||
       r.subspecialty.includes(search.trim()) ||
       r.employeeId.toLowerCase().includes(search.trim().toLowerCase());
-    return deptOk && searchOk;
+    return catOk && searchOk;
   });
 
   const prefTarget = rows.find((r) => r.id === editingPrefId) || null;
@@ -176,14 +185,32 @@ export default function RosterGrid({ staff, rules, onRefresh }: RosterGridProps)
             onChange={(e) => setFilterDept(e.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
           >
-            <option value="ALL">全部科系 ({rows.length})</option>
-            {Object.entries(DEPARTMENT_LABELS)
-              .filter(([k]) => k !== "ALL")
-              .map(([k, lbl]) => (
-                <option key={k} value={k}>
-                  {lbl}
-                </option>
-              ))}
+            <option value="ALL">全部人員 ({rows.length})</option>
+            <optgroup label="專科護理師分類">
+              <option value="ALL_NP">全部專師 ({rows.filter((r) => r.role === "NP").length})</option>
+              <option value="INTERNAL_NP">
+                內科專師 ({rows.filter((r) => r.role === "NP" && r.department === "INTERNAL").length})
+              </option>
+              <option value="SURGERY_NP">
+                外科專師 ({rows.filter((r) => r.role === "NP" && r.department === "SURGERY").length})
+              </option>
+            </optgroup>
+            <optgroup label="醫師與主管職級">
+              <option value="ALL_DOCTORS">
+                全部醫師 ({rows.filter((r) => r.role === "VP" || r.role === "CHIEF" || r.role === "VS").length})
+              </option>
+              <option value="ROLE_VP">副院長 ({rows.filter((r) => r.role === "VP").length})</option>
+              <option value="ROLE_CHIEF">主任 ({rows.filter((r) => r.role === "CHIEF").length})</option>
+            </optgroup>
+            <optgroup label="依科系篩選">
+              {Object.entries(DEPARTMENT_LABELS)
+                .filter(([k]) => k !== "ALL")
+                .map(([k, lbl]) => (
+                  <option key={k} value={k}>
+                    {lbl}
+                  </option>
+                ))}
+            </optgroup>
           </select>
           <button
             type="button"
@@ -251,6 +278,7 @@ export default function RosterGrid({ staff, rules, onRefresh }: RosterGridProps)
                     }
                     className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
                   >
+                    <option value="VP">{ROLE_LABELS.VP}</option>
                     <option value="CHIEF">{ROLE_LABELS.CHIEF}</option>
                     <option value="VS">{ROLE_LABELS.VS}</option>
                     <option value="NP">{ROLE_LABELS.NP}</option>

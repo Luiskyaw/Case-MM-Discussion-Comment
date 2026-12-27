@@ -43,7 +43,7 @@ export async function POST(
 
       const targetDoctors = allStaff.filter((s) => {
         if (!s.active) return false;
-        if (s.role !== "CHIEF" && s.role !== "VS") return false;
+        if (s.role !== "VP" && s.role !== "CHIEF" && s.role !== "VS") return false;
         if (customSet) return customSet.has(s.id);
         return session.department === "ALL" || s.department === session.department;
       });

@@ -547,7 +547,7 @@ export default function SessionManagePage() {
               >
                 <option value="">（自訂／院外講師）</option>
                 {staff
-                  .filter((s) => s.role === "CHIEF" || s.role === "VS")
+                  .filter((s) => s.role === "VP" || s.role === "CHIEF" || s.role === "VS")
                   .map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name} ({s.subspecialty || DEPARTMENT_LABELS[s.department]})

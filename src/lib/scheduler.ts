@@ -183,7 +183,7 @@ export function generateMonthlySchedule(
       hostPool = staffList.filter(
         (s) =>
           s.active &&
-          (s.role === "VS" || s.role === "CHIEF") &&
+          (s.role === "VP" || s.role === "VS" || s.role === "CHIEF") &&
           (rule.department === "ALL" || s.department === rule.department)
       );
     }

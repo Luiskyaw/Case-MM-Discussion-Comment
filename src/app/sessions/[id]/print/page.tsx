@@ -51,7 +51,7 @@ export default function PrintableSignInSheetPage() {
     attMap.set(a.name, a);
   }
 
-  const doctors = staff.filter((s) => (s.role === "CHIEF" || s.role === "VS") && rosterMatch(s));
+  const doctors = staff.filter((s) => (s.role === "VP" || s.role === "CHIEF" || s.role === "VS") && rosterMatch(s));
   const learners = staff.filter(
     (s) =>
       (s.role === "NP" || s.role === "RESIDENT" || s.role === "NURSE" || s.role === "MA") &&

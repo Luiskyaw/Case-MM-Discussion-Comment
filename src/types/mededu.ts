@@ -1,4 +1,4 @@
-export type StaffRole = "CHIEF" | "VS" | "NP" | "RESIDENT" | "NURSE" | "MA" | "GUEST";
+export type StaffRole = "VP" | "CHIEF" | "VS" | "NP" | "RESIDENT" | "NURSE" | "MA" | "GUEST";
 export type Department =
   | "INTERNAL"
   | "SURGERY"
@@ -314,7 +314,8 @@ export function getMeetingConfig(type: string, rules?: CourseRule[]): MeetingTyp
 }
 
 export const ROLE_LABELS: Record<StaffRole, string> = {
-  CHIEF: "主任 / 副院長",
+  VP: "副院長",
+  CHIEF: "主任",
   VS: "主治醫師 (VS)",
   NP: "專科護理師 (NP)",
   RESIDENT: "住院醫師 (R)",
@@ -322,6 +323,10 @@ export const ROLE_LABELS: Record<StaffRole, string> = {
   MA: "醫務助理 (MA)",
   GUEST: "院外/其他人員",
 };
+
+export function isDoctorRole(role: string): boolean {
+  return role === "VP" || role === "CHIEF" || role === "VS";
+}
 
 export const DEPARTMENT_LABELS: Record<Department, string> = {
   INTERNAL: "內科部",

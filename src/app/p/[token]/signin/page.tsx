@@ -69,7 +69,7 @@ export default function IndependentQrSignInPage() {
   );
 
   const doctors = useMemo(
-    () => staff.filter((s) => (s.role === "CHIEF" || s.role === "VS") && rosterFilter(s)),
+    () => staff.filter((s) => (s.role === "VP" || s.role === "CHIEF" || s.role === "VS") && rosterFilter(s)),
     [staff, rosterFilter]
   );
 

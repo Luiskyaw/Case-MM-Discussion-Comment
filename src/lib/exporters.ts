@@ -216,7 +216,7 @@ export async function exportSessionToWord(
   const attByStaffId = new Map(session.attendances.filter((a) => a.staffId).map((a) => [a.staffId!, a]));
   const attByName = new Map(session.attendances.map((a) => [a.name, a]));
 
-  const deptDoctors = roster.filter((st) => st.role === "CHIEF" || st.role === "VS");
+  const deptDoctors = roster.filter((st) => st.role === "VP" || st.role === "CHIEF" || st.role === "VS");
   const deptLearners = roster.filter(
     (st) => st.role === "NP" || st.role === "RESIDENT" || st.role === "NURSE" || st.role === "MA"
   );
@@ -599,8 +599,8 @@ export async function exportSessionToPdf(
     y -= 10;
   };
 
-  await drawSignSection("一、主治醫師簽名區", roster.filter((s) => s.role === "CHIEF" || s.role === "VS"));
-  await drawSignSection("二、專師與學員簽名區", roster.filter((s) => s.role !== "CHIEF" && s.role !== "VS"));
+  await drawSignSection("一、主治醫師簽名區", roster.filter((s) => s.role === "VP" || s.role === "CHIEF" || s.role === "VS"));
+  await drawSignSection("二、專師與學員簽名區", roster.filter((s) => s.role !== "VP" && s.role !== "CHIEF" && s.role !== "VS"));
 
   page = pdfDoc.addPage([595.28, 841.89]);
   y = height - 48;

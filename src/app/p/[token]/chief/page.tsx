@@ -77,7 +77,7 @@ export default function IndependentChiefCounterSignPage() {
   if (loading) return <div className="p-10 text-center text-slate-500">載入科部主任複簽頁中...</div>;
   if (!session) return <div className="p-10 text-center text-rose-600">無效的科部主任複簽連結</div>;
 
-  const chiefs = staff.filter((s) => s.active && s.role === "CHIEF");
+  const chiefs = staff.filter((s) => s.active && (s.role === "VP" || s.role === "CHIEF"));
 
   return (
     <div className="min-h-screen bg-slate-50 pb-16">

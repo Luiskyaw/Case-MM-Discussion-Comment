@@ -456,7 +456,7 @@ export function createDaChienStaffList(): StaffMember[] {
     mkDoc("IM08", "林德福", "VS", "INTERNAL", "消化內科", "星期二早上", ["CASE_INTERNAL", "JOURNAL_INTERNAL"]),
     mkDoc("IM09", "吳家慶", "VS", "INTERNAL", "消化內科", "星期四下午", ["CASE_INTERNAL", "JOURNAL_INTERNAL"]),
     mkDoc("IM10", "朝建銘", "VS", "INTERNAL", "消化內科", "星期五早上", ["CASE_INTERNAL", "JOURNAL_INTERNAL"]),
-    mkDoc("IM11", "謝為忠", "CHIEF", "INTERNAL", "副院長 / 胸腔內科", "星期三下午", ["JOURNAL_INTERNAL", "MM_INTERNAL", "ER_ICU_CONF", "GRAND_ROUND"], ["CASE_INTERNAL"]),
+    mkDoc("IM11", "謝為忠", "VP", "INTERNAL", "副院長 / 胸腔內科", "星期三下午", ["JOURNAL_INTERNAL", "MM_INTERNAL", "ER_ICU_CONF", "GRAND_ROUND"], ["CASE_INTERNAL"]),
     mkDoc("IM12", "羅澤賢", "CHIEF", "INTERNAL", "胸腔內科主任", "星期三下午", ["MORNING_INTERNAL", "JOURNAL_INTERNAL", "MM_INTERNAL"], ["CASE_INTERNAL"]),
     mkDoc("IM13", "梁文偉", "CHIEF", "INTERNAL", "新陳代謝科主任", "星期二早午、星期三早午、星期四早午", ["MORNING_INTERNAL", "JOURNAL_EBM_INTERNAL"], ["CASE_INTERNAL"]),
     mkDoc("IM14", "李麗青", "VS", "INTERNAL", "新陳代謝科", "星期三下午", ["CASE_INTERNAL", "JOURNAL_INTERNAL"]),
@@ -466,8 +466,11 @@ export function createDaChienStaffList(): StaffMember[] {
     mkDoc("IM18", "羅健賢", "VS", "INTERNAL", "心臟內科", "星期三下午", ["CASE_INTERNAL", "JOURNAL_INTERNAL"]),
     mkDoc("IM19", "李雅鈴", "CHIEF", "INTERNAL", "感染科主任", "星期二早上", ["MORNING_INTERNAL", "JOURNAL_INTERNAL"], ["CASE_INTERNAL"]),
     mkDoc("IM20", "吳麗倫", "VS", "INTERNAL", "一般內科", "星期三早上、星期四早上", ["CASE_INTERNAL", "JOURNAL_INTERNAL"]),
-    // 副院長（病歷寫作指導）
-    mkDoc("VP01", "賴賢勇", "CHIEF", "OTHER", "副院長", "每月第二週病歷寫作指導", ["CHART_WRITING"]),
+    // 副院長群（謝為忠列於內科部，其餘副院長如下）
+    mkDoc("VP01", "賴賢勇", "VP", "OTHER", "副院長", "每月第二週病歷寫作指導", ["CHART_WRITING"]),
+    mkDoc("VP02", "李振培", "VP", "OTHER", "副院長", "", []),
+    mkDoc("VP03", "蔡建宗", "VP", "OTHER", "副院長", "", []),
+    mkDoc("VP04", "林敬旺", "VP", "OTHER", "副院長", "", []),
     // 外科部
     mkDoc("SU01", "馮啟彥", "CHIEF", "SURGERY", "一般外科主任", "星期二早上、星期二下午", ["MORNING_SURGERY", "JOURNAL_SURGERY", "MM_SURGERY", "GIGS_CONF", "ER_ICU_CONF"]),
     mkDoc("SU02", "劉信誠", "CHIEF", "SURGERY", "一般外科主任", "星期三早上、星期三下午、星期五下午", ["MORNING_SURGERY", "JOURNAL_SURGERY", "MM_SURGERY", "GIGS_CONF"]),
@@ -501,7 +504,7 @@ export function createDaChienStaffList(): StaffMember[] {
   ];
 
   const npAndMaRaw: [string, string, StaffMember["role"], StaffMember["department"], string, string][] = [
-    ["NP01", "張青梅", "CHIEF", "SURGERY", "外科專師主任", "主任 / 病歷寫作指導"],
+    ["NP01", "張青梅", "NP", "SURGERY", "外科專師主任", "專師主任 / 病歷寫作指導"],
     ["NP02", "林君屏", "NP", "INTERNAL", "內科專師", "掛照"],
     ["NP03", "李淑芬", "NP", "INTERNAL", "內科專師", "夜班"],
     ["NP04", "謝欣萍", "NP", "INTERNAL", "內科專師", ""],

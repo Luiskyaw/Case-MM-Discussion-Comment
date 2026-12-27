@@ -57,7 +57,7 @@ export default function ScheduleCalendar({
   const [swapSourceId, setSwapSourceId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showDeleteMonthModal, setShowDeleteMonthModal] = useState(false);
+  const [deleteConfirmStep, setDeleteConfirmStep] = useState<0 | 1 | 2 | 3>(0);
   const [deletingMonth, setDeletingMonth] = useState(false);
 
   const courseConfigs = useMemo(() => {
@@ -68,10 +68,14 @@ export default function ScheduleCalendar({
   }, [rules]);
 
   const handleConfirmDeleteMonth = async () => {
+    if (deleteConfirmStep < 3) {
+      setDeleteConfirmStep((s) => (s + 1) as 1 | 2 | 3);
+      return;
+    }
     setDeletingMonth(true);
     const res = await fetch(`/api/sessions?month=${monthPrefix}`, { method: "DELETE" });
     setDeletingMonth(false);
-    setShowDeleteMonthModal(false);
+    setDeleteConfirmStep(0);
     if (res.ok) {
       const d = await res.json();
       await onRefresh();
@@ -348,7 +352,7 @@ export default function ScheduleCalendar({
 
           <button
             type="button"
-            onClick={() => setShowDeleteMonthModal(true)}
+            onClick={() => setDeleteConfirmStep(1)}
             disabled={sessions.length === 0}
             className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
           >
@@ -793,7 +797,7 @@ export default function ScheduleCalendar({
                   >
                     <option value="">（院外講師／手動輸入）</option>
                     {staff
-                      .filter((s) => s.role === "CHIEF" || s.role === "VS")
+                      .filter((s) => s.role === "VP" || s.role === "CHIEF" || s.role === "VS")
                       .map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name} ({s.subspecialty || DEPARTMENT_LABELS[s.department]})
@@ -844,21 +848,56 @@ export default function ScheduleCalendar({
           </form>
         </div>
       )}
-      {/* Red Warning Modal: Delete Entire Month Sessions */}
-      {showDeleteMonthModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4">
+      {/* 3-Step Red Warning Modal: Delete Entire Month Sessions */}
+      {deleteConfirmStep > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="w-full max-w-md rounded-2xl border-2 border-rose-500 bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="rounded-full bg-rose-100 px-3 py-0.5 text-xs font-extrabold text-rose-700">
+                防誤刪安全確認：第 {deleteConfirmStep} / 3 次
+              </span>
+              <div className="flex gap-1">
+                {[1, 2, 3].map((step) => (
+                  <span
+                    key={step}
+                    className={`h-2 w-6 rounded-full ${
+                      step <= deleteConfirmStep ? "bg-rose-600" : "bg-rose-100"
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+
             <div className="flex items-start gap-3">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-600">
                 <AlertTriangle className="h-6 w-6" />
               </div>
               <div>
                 <h3 className="text-lg font-extrabold text-rose-700">
-                  確定刪除整月份的課程嗎？
+                  {deleteConfirmStep === 1 && "確定刪除整月份的課程嗎？"}
+                  {deleteConfirmStep === 2 && "第二次警告：刪除後完全無法復原！"}
+                  {deleteConfirmStep === 3 && "最終確認（3/3）：立即清空整月課程？"}
                 </h3>
                 <p className="mt-1.5 text-sm text-slate-700">
-                  此操作將一次清空 <strong>{year} 年 {month} 月</strong> 的全部{" "}
-                  <strong className="text-rose-700">{sessions.length} 場</strong> 課程（包含已鎖定場次及其簽到與作業資料），刪除後無法復原！
+                  {deleteConfirmStep === 1 && (
+                    <>
+                      您即將刪除 <strong>{year} 年 {month} 月</strong> 的全部{" "}
+                      <strong className="text-rose-700">{sessions.length} 場</strong> 課程，為預防誤按，需連續確認 3 次才會執行。
+                    </>
+                  )}
+                  {deleteConfirmStep === 2 && (
+                    <>
+                      包含已鎖定場次、現場簽到名單、學員 Discussion 與醫師批改紀錄都將一併從雲端資料庫永久移除，請再次確認是否真的要刪除{" "}
+                      <strong>{year} 年 {month} 月</strong>！
+                    </>
+                  )}
+                  {deleteConfirmStep === 3 && (
+                    <>
+                      這是最後一次確認！按下紅色「確定」鍵後，將立即永久刪除{" "}
+                      <strong>{year} 年 {month} 月</strong> 全部{" "}
+                      <strong className="text-rose-700">{sessions.length} 場</strong> 課程。
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -866,7 +905,7 @@ export default function ScheduleCalendar({
             <div className="mt-6 flex justify-end gap-2.5 border-t border-rose-100 pt-4">
               <button
                 type="button"
-                onClick={() => setShowDeleteMonthModal(false)}
+                onClick={() => setDeleteConfirmStep(0)}
                 disabled={deletingMonth}
                 className="rounded-lg border border-slate-300 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
@@ -878,7 +917,13 @@ export default function ScheduleCalendar({
                 disabled={deletingMonth}
                 className="rounded-lg bg-rose-600 px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-rose-700 disabled:opacity-50"
               >
-                {deletingMonth ? "刪除中..." : "確定"}
+                {deletingMonth
+                  ? "刪除中..."
+                  : deleteConfirmStep === 1
+                  ? "確定（1/3）"
+                  : deleteConfirmStep === 2
+                  ? "確定（2/3）"
+                  : "最終確定刪除（3/3）"}
               </button>
             </div>
           </div>

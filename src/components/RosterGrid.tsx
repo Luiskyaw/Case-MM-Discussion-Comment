@@ -109,16 +109,21 @@ export default function RosterGrid({ staff, rules, onRefresh }: RosterGridProps)
     await onRefresh();
   };
 
+  const isDoc = (r: StaffMember) => r.role === "VP" || r.role === "CHIEF" || r.role === "VS";
+
   const filtered = rows.filter((r) => {
     let catOk = true;
     if (filterDept === "ALL") catOk = true;
     else if (filterDept === "ALL_NP") catOk = r.role === "NP";
     else if (filterDept === "INTERNAL_NP") catOk = r.role === "NP" && r.department === "INTERNAL";
     else if (filterDept === "SURGERY_NP") catOk = r.role === "NP" && r.department === "SURGERY";
-    else if (filterDept === "ALL_DOCTORS") catOk = r.role === "VP" || r.role === "CHIEF" || r.role === "VS";
+    else if (filterDept === "ALL_DOCTORS") catOk = isDoc(r);
     else if (filterDept === "ROLE_VP") catOk = r.role === "VP";
     else if (filterDept === "ROLE_CHIEF") catOk = r.role === "CHIEF";
-    else catOk = r.department === filterDept;
+    else if (filterDept === "INTERNAL" || filterDept === "SURGERY") {
+      // 內科部／外科部篩選只顯示該科醫師，不混入專師或護理師
+      catOk = r.department === filterDept && isDoc(r);
+    } else catOk = r.department === filterDept;
 
     const searchOk =
       !search.trim() ||
@@ -207,7 +212,11 @@ export default function RosterGrid({ staff, rules, onRefresh }: RosterGridProps)
                 .filter(([k]) => k !== "ALL")
                 .map(([k, lbl]) => (
                   <option key={k} value={k}>
-                    {lbl}
+                    {k === "INTERNAL"
+                      ? `內科部（僅內科醫師 ${rows.filter((r) => r.department === "INTERNAL" && isDoc(r)).length}）`
+                      : k === "SURGERY"
+                      ? `外科部（僅外科醫師 ${rows.filter((r) => r.department === "SURGERY" && isDoc(r)).length}）`
+                      : lbl}
                   </option>
                 ))}
             </optgroup>

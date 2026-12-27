@@ -4,12 +4,14 @@ import crypto from "crypto";
 import { PrismaClient } from "@prisma/client";
 import {
   AttendanceRecord,
+  CourseRule,
   InpatientCandidate,
   MeetingSession,
+  MeetingType,
   StaffMember,
   StaffPreferences,
 } from "@/types/mededu";
-import { createInitialSeed } from "./seed";
+import { createDaChienStaffList, createDefaultCourseRules, createInitialSeed } from "./seed";
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
@@ -24,12 +26,12 @@ function getPrisma(): PrismaClient {
   return globalForPrisma.prisma;
 }
 
-// Local JSON fallback store for zero-config instant trial on localhost (or /tmp on Vercel before DATABASE_URL is set)
 const LOCAL_DB_PATH = process.env.VERCEL
-  ? path.join("/tmp", "mededu-db.json")
-  : path.join(process.cwd(), ".data", "mededu-db.json");
+  ? path.join("/tmp", "mededu-db-v2.json")
+  : path.join(process.cwd(), ".data", "mededu-db-v2.json");
 
 interface LocalDbData {
+  courseRules: CourseRule[];
   staff: StaffMember[];
   sessions: MeetingSession[];
 }
@@ -44,7 +46,11 @@ function readLocalDb(): LocalDbData {
   }
   try {
     const raw = fs.readFileSync(LOCAL_DB_PATH, "utf8");
-    return JSON.parse(raw) as LocalDbData;
+    const parsed = JSON.parse(raw) as LocalDbData;
+    if (!parsed.courseRules || parsed.courseRules.length === 0) {
+      parsed.courseRules = createDefaultCourseRules();
+    }
+    return parsed;
   } catch {
     const seed = createInitialSeed();
     fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(seed, null, 2), "utf8");
@@ -65,9 +71,19 @@ function defaultPrefs(): StaffPreferences {
     unavailableDates: [],
     preferredTypes: [],
     excludeTypes: [],
-    maxPerMonth: 4,
+    maxPerMonth: 6,
     notes: "",
   };
+}
+
+function parseJsonArray<T>(raw: string | null | undefined, fallback: T[] = []): T[] {
+  if (!raw) return fallback;
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function parsePrefs(jsonStr: string): StaffPreferences {
@@ -82,6 +98,140 @@ export function getStorageMode(): "POSTGRES" | "LOCAL_JSON" {
   return usePostgres() ? "POSTGRES" : "LOCAL_JSON";
 }
 
+// ==================== COURSE RULES (自動排課 Skill) ====================
+
+function mapPrismaRule(r: any): CourseRule {
+  return {
+    type: r.type as MeetingType,
+    name: r.name,
+    shortName: r.shortName || r.name,
+    workflowModel: r.workflowModel || "CASE",
+    description: r.description || "",
+    frequency: r.frequency || "WEEKLY",
+    frequencyLabel: r.frequencyLabel || "每週一次",
+    department: r.department || "ALL",
+    defaultDayOfWeek: r.defaultDayOfWeek ?? 1,
+    defaultWeekOfMonth: r.defaultWeekOfMonth ?? 0,
+    defaultStartTime: r.defaultStartTime || "07:30",
+    defaultEndTime: r.defaultEndTime || "08:30",
+    defaultLocation: r.defaultLocation || "第一會議室",
+    participantsDesc: r.participantsDesc || "",
+    rotationDoctors: parseJsonArray<string>(r.rotationDoctorsJson),
+    defaultSignInIds: parseJsonArray<string>(r.defaultSignInIdsJson),
+    skillNotes: r.skillNotes || "",
+    colorKey: r.colorKey || "sky",
+    enabled: r.enabled ?? true,
+  };
+}
+
+export async function listCourseRules(): Promise<CourseRule[]> {
+  if (!usePostgres()) {
+    return readLocalDb().courseRules;
+  }
+  const prisma = getPrisma();
+  const rows = await prisma.courseRule.findMany();
+  if (rows.length === 0) {
+    const defaults = createDefaultCourseRules();
+    for (const r of defaults) {
+      await saveCourseRule(r);
+    }
+    return defaults;
+  }
+  // Keep canonical Excel order
+  const order = createDefaultCourseRules().map((r) => r.type);
+  const mapped = rows.map(mapPrismaRule);
+  return mapped.sort((a, b) => {
+    const ia = order.indexOf(a.type);
+    const ib = order.indexOf(b.type);
+    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+  });
+}
+
+export async function saveCourseRule(rule: CourseRule): Promise<CourseRule> {
+  if (!usePostgres()) {
+    const db = readLocalDb();
+    const idx = db.courseRules.findIndex((r) => r.type === rule.type);
+    if (idx >= 0) db.courseRules[idx] = rule;
+    else db.courseRules.push(rule);
+    writeLocalDb(db);
+    return rule;
+  }
+  const prisma = getPrisma();
+  const data = {
+    name: rule.name,
+    shortName: rule.shortName,
+    workflowModel: rule.workflowModel,
+    description: rule.description,
+    frequency: rule.frequency,
+    frequencyLabel: rule.frequencyLabel,
+    department: rule.department,
+    defaultDayOfWeek: rule.defaultDayOfWeek,
+    defaultWeekOfMonth: rule.defaultWeekOfMonth,
+    defaultStartTime: rule.defaultStartTime,
+    defaultEndTime: rule.defaultEndTime,
+    defaultLocation: rule.defaultLocation,
+    participantsDesc: rule.participantsDesc,
+    rotationDoctorsJson: JSON.stringify(rule.rotationDoctors || []),
+    defaultSignInIdsJson: JSON.stringify(rule.defaultSignInIds || []),
+    skillNotes: rule.skillNotes || "",
+    colorKey: rule.colorKey || "sky",
+    enabled: rule.enabled ?? true,
+  };
+  await prisma.courseRule.upsert({
+    where: { type: rule.type },
+    update: data,
+    create: { type: rule.type, ...data },
+  });
+  return rule;
+}
+
+/**
+ * Sync full Da-Chien Hospital 18 course rules & 80+ real staff from Excel into DB
+ */
+export async function importDaChienPreset(): Promise<{ staffCount: number; rulesCount: number }> {
+  const rules = createDefaultCourseRules();
+  const staff = createDaChienStaffList();
+
+  if (!usePostgres()) {
+    const db = readLocalDb();
+    db.courseRules = rules;
+    db.staff = staff;
+    writeLocalDb(db);
+    return { staffCount: staff.length, rulesCount: rules.length };
+  }
+
+  for (const r of rules) {
+    await saveCourseRule(r);
+  }
+  const prisma = getPrisma();
+  for (const s of staff) {
+    await prisma.staff.upsert({
+      where: { employeeId: s.employeeId },
+      update: {
+        name: s.name,
+        role: s.role,
+        department: s.department,
+        subspecialty: s.subspecialty,
+        active: s.active,
+        preferencesJson: JSON.stringify(s.preferences),
+      },
+      create: {
+        id: s.id,
+        employeeId: s.employeeId,
+        name: s.name,
+        role: s.role,
+        department: s.department,
+        subspecialty: s.subspecialty,
+        email: s.email,
+        active: s.active,
+        signatureImageUrl: s.signatureImageUrl,
+        preferencesJson: JSON.stringify(s.preferences),
+      },
+    });
+  }
+  return { staffCount: staff.length, rulesCount: rules.length };
+}
+
 // ==================== STAFF ====================
 
 export async function listStaff(): Promise<StaffMember[]> {
@@ -89,28 +239,12 @@ export async function listStaff(): Promise<StaffMember[]> {
     return readLocalDb().staff;
   }
   const prisma = getPrisma();
-  const rows = await prisma.staff.findMany({ orderBy: [{ department: "asc" }, { role: "asc" }, { name: "asc" }] });
+  const rows = await prisma.staff.findMany({
+    orderBy: [{ department: "asc" }, { role: "asc" }, { employeeId: "asc" }],
+  });
   if (rows.length === 0) {
-    // Auto-seed PostgreSQL on first boot
-    const seed = createInitialSeed();
-    for (const s of seed.staff) {
-      await prisma.staff.upsert({
-        where: { employeeId: s.employeeId },
-        update: {},
-        create: {
-          id: s.id,
-          employeeId: s.employeeId,
-          name: s.name,
-          role: s.role,
-          department: s.department,
-          subspecialty: s.subspecialty,
-          email: s.email,
-          active: s.active,
-          preferencesJson: JSON.stringify(s.preferences),
-        },
-      });
-    }
-    return seed.staff;
+    await importDaChienPreset();
+    return createDaChienStaffList();
   }
   return rows.map((r) => ({
     id: r.id,
@@ -121,6 +255,7 @@ export async function listStaff(): Promise<StaffMember[]> {
     subspecialty: r.subspecialty,
     email: r.email,
     active: r.active,
+    signatureImageUrl: r.signatureImageUrl || "",
     preferences: parsePrefs(r.preferencesJson),
   }));
 }
@@ -136,6 +271,7 @@ export async function upsertStaff(member: Partial<StaffMember> & { name: string 
     subspecialty: member.subspecialty || "",
     email: member.email || "",
     active: member.active ?? true,
+    signatureImageUrl: member.signatureImageUrl || "",
     preferences: { ...defaultPrefs(), ...(member.preferences || {}) },
   };
 
@@ -159,6 +295,7 @@ export async function upsertStaff(member: Partial<StaffMember> & { name: string 
       subspecialty: full.subspecialty,
       email: full.email,
       active: full.active,
+      signatureImageUrl: full.signatureImageUrl,
       preferencesJson: JSON.stringify(full.preferences),
     },
     create: {
@@ -170,14 +307,12 @@ export async function upsertStaff(member: Partial<StaffMember> & { name: string 
       subspecialty: full.subspecialty,
       email: full.email,
       active: full.active,
+      signatureImageUrl: full.signatureImageUrl,
       preferencesJson: JSON.stringify(full.preferences),
     },
   });
 
-  return {
-    ...full,
-    id: saved.id,
-  };
+  return { ...full, id: saved.id };
 }
 
 export async function deleteStaff(id: string): Promise<void> {
@@ -212,6 +347,9 @@ function mapPrismaSession(r: any): MeetingSession {
     patientChartNo: r.patientChartNo,
     patientBedNo: r.patientBedNo,
     patientDiagnosis: r.patientDiagnosis,
+    admissionNoteText: r.admissionNoteText || "",
+    admissionNoteFileName: r.admissionNoteFileName || "",
+    admissionNoteFileData: r.admissionNoteFileData || "",
     journalTitle: r.journalTitle,
     articleTitle: r.articleTitle,
     journalDate: r.journalDate,
@@ -224,14 +362,24 @@ function mapPrismaSession(r: any): MeetingSession {
     discussionText: r.discussionText,
     discussionAuthorId: r.discussionAuthorId,
     discussionAuthorName: r.discussionAuthorName,
+    studentSignatureData: r.studentSignatureData || "",
     discussionSubmittedAt: r.discussionSubmittedAt ? new Date(r.discussionSubmittedAt).toISOString() : null,
     caseSummaryFileName: r.caseSummaryFileName,
     caseSummaryFileData: r.caseSummaryFileData,
     caseSummaryText: r.caseSummaryText,
+    teacherRevisedText: r.teacherRevisedText || "",
     hostComment: r.hostComment,
     hostRating: r.hostRating,
     hostSignatureData: r.hostSignatureData,
     hostReviewedAt: r.hostReviewedAt ? new Date(r.hostReviewedAt).toISOString() : null,
+    chiefReviewerName: r.chiefReviewerName || "",
+    chiefComment: r.chiefComment || "",
+    chiefSignatureData: r.chiefSignatureData || "",
+    chiefReviewedAt: r.chiefReviewedAt ? new Date(r.chiefReviewedAt).toISOString() : null,
+    signInPin: r.signInPin || "",
+    signInPinRequired: r.signInPinRequired ?? false,
+    signInOpen: r.signInOpen ?? true,
+    customSignInIds: parseJsonArray<string>(r.customSignInIdsJson),
     inpatients: (r.inpatients || []).map((i: any) => ({
       id: i.id,
       sessionId: i.sessionId,
@@ -254,24 +402,28 @@ function mapPrismaSession(r: any): MeetingSession {
       signatureData: a.signatureData,
       signedAt: new Date(a.signedAt).toISOString(),
       method: a.method,
+      deviceHash: a.deviceHash || "",
       note: a.note,
     })),
   };
 }
 
-export async function listSessions(monthPrefix?: string): Promise<MeetingSession[]> {
+export async function listSessions(monthPrefix?: string, typeFilter?: string): Promise<MeetingSession[]> {
   if (!usePostgres()) {
     const db = readLocalDb();
     let list = db.sessions;
-    if (monthPrefix) {
-      list = list.filter((s) => s.date.startsWith(monthPrefix));
-    }
+    if (monthPrefix) list = list.filter((s) => s.date.startsWith(monthPrefix));
+    if (typeFilter) list = list.filter((s) => s.type === typeFilter);
     return list.sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
   }
 
   const prisma = getPrisma();
+  const where: any = {};
+  if (monthPrefix) where.date = { startsWith: monthPrefix };
+  if (typeFilter) where.type = typeFilter;
+
   const rows = await prisma.meetingSession.findMany({
-    where: monthPrefix ? { date: { startsWith: monthPrefix } } : undefined,
+    where: Object.keys(where).length > 0 ? where : undefined,
     include: { inpatients: true, attendances: true },
     orderBy: [{ date: "asc" }, { startTime: "asc" }],
   });
@@ -302,7 +454,7 @@ export async function saveSession(session: MeetingSession): Promise<MeetingSessi
   }
 
   const prisma = getPrisma();
-  const { inpatients, attendances, ...fields } = session;
+  const { inpatients, attendances: _att, customSignInIds, ...fields } = session;
   const data = {
     accessToken: fields.accessToken,
     type: fields.type,
@@ -321,6 +473,9 @@ export async function saveSession(session: MeetingSession): Promise<MeetingSessi
     patientChartNo: fields.patientChartNo,
     patientBedNo: fields.patientBedNo,
     patientDiagnosis: fields.patientDiagnosis,
+    admissionNoteText: fields.admissionNoteText || "",
+    admissionNoteFileName: fields.admissionNoteFileName || "",
+    admissionNoteFileData: fields.admissionNoteFileData || "",
     journalTitle: fields.journalTitle,
     articleTitle: fields.articleTitle,
     journalDate: fields.journalDate,
@@ -333,14 +488,24 @@ export async function saveSession(session: MeetingSession): Promise<MeetingSessi
     discussionText: fields.discussionText,
     discussionAuthorId: fields.discussionAuthorId || null,
     discussionAuthorName: fields.discussionAuthorName,
+    studentSignatureData: fields.studentSignatureData || "",
     discussionSubmittedAt: fields.discussionSubmittedAt ? new Date(fields.discussionSubmittedAt) : null,
     caseSummaryFileName: fields.caseSummaryFileName,
     caseSummaryFileData: fields.caseSummaryFileData,
     caseSummaryText: fields.caseSummaryText,
+    teacherRevisedText: fields.teacherRevisedText || "",
     hostComment: fields.hostComment,
     hostRating: fields.hostRating,
     hostSignatureData: fields.hostSignatureData,
     hostReviewedAt: fields.hostReviewedAt ? new Date(fields.hostReviewedAt) : null,
+    chiefReviewerName: fields.chiefReviewerName || "",
+    chiefComment: fields.chiefComment || "",
+    chiefSignatureData: fields.chiefSignatureData || "",
+    chiefReviewedAt: fields.chiefReviewedAt ? new Date(fields.chiefReviewedAt) : null,
+    signInPin: fields.signInPin || "",
+    signInPinRequired: fields.signInPinRequired ?? false,
+    signInOpen: fields.signInOpen ?? true,
+    customSignInIdsJson: JSON.stringify(customSignInIds || []),
   };
 
   await prisma.meetingSession.upsert({
@@ -349,7 +514,6 @@ export async function saveSession(session: MeetingSession): Promise<MeetingSessi
     create: { id: fields.id, ...data },
   });
 
-  // Sync inpatients if provided
   if (inpatients) {
     await prisma.inpatientCandidate.deleteMany({ where: { sessionId: fields.id } });
     if (inpatients.length > 0) {
@@ -423,6 +587,7 @@ export async function addAttendanceRecord(
     signatureData: record.signatureData,
     signedAt: new Date().toISOString(),
     method: record.method,
+    deviceHash: record.deviceHash || "",
     note: record.note || "",
   };
 
@@ -430,15 +595,11 @@ export async function addAttendanceRecord(
     const db = readLocalDb();
     const session = db.sessions.find((s) => s.id === sessionId);
     if (!session) throw new Error("Session not found");
-    // Prevent duplicate sign-in by same staffId or exact name; update signature if re-signing
     const existingIdx = session.attendances.findIndex(
       (a) => (record.staffId && a.staffId === record.staffId) || a.name === record.name
     );
-    if (existingIdx >= 0) {
-      session.attendances[existingIdx] = created;
-    } else {
-      session.attendances.push(created);
-    }
+    if (existingIdx >= 0) session.attendances[existingIdx] = created;
+    else session.attendances.push(created);
     writeLocalDb(db);
     return created;
   }
@@ -457,6 +618,7 @@ export async function addAttendanceRecord(
         signatureData: created.signatureData,
         signedAt: new Date(created.signedAt),
         method: created.method,
+        deviceHash: created.deviceHash,
         note: created.note,
         role: created.role,
         department: created.department,
@@ -476,6 +638,7 @@ export async function addAttendanceRecord(
       signatureData: created.signatureData,
       signedAt: new Date(created.signedAt),
       method: created.method,
+      deviceHash: created.deviceHash || "",
       note: created.note,
     },
   });

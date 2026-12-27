@@ -4,21 +4,25 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
   Download,
+  History,
   Lock,
   Plus,
   Sparkles,
+  Trash2,
   Unlock,
   X,
 } from "lucide-react";
 import {
+  CourseRule,
   DEPARTMENT_LABELS,
+  getMeetingConfig,
   MEETING_TYPE_LIST,
-  MEETING_TYPES,
   MeetingSession,
   MeetingType,
   STATUS_LABELS,
@@ -31,6 +35,7 @@ interface ScheduleCalendarProps {
   month: number;
   sessions: MeetingSession[];
   staff: StaffMember[];
+  rules: CourseRule[];
   conflicts: Record<string, ConflictWarning[]>;
   onMonthChange: (year: number, month: number) => void;
   onRefresh: () => Promise<void>;
@@ -41,6 +46,7 @@ export default function ScheduleCalendar({
   month,
   sessions,
   staff,
+  rules,
   conflicts,
   onMonthChange,
   onRefresh,
@@ -52,13 +58,18 @@ export default function ScheduleCalendar({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
 
+  // #4 Single course type history-to-future timeline view
+  const [selectedCourseType, setSelectedCourseType] = useState<MeetingType | null>(null);
+  const [courseHistorySessions, setCourseHistorySessions] = useState<MeetingSession[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
   const [newForm, setNewForm] = useState({
     type: "GRAND_ROUND" as MeetingType,
     department: "ALL" as MeetingSession["department"],
-    title: "Grand Round Meeting",
+    title: "Grandround會議",
     date: `${year}-${String(month).padStart(2, "0")}-15`,
-    startTime: "12:30",
-    endTime: "13:30",
+    startTime: "14:00",
+    endTime: "15:00",
     location: "國際會議廳",
     hostId: "",
     hostName: "",
@@ -68,9 +79,53 @@ export default function ScheduleCalendar({
 
   const monthPrefix = `${year}-${String(month).padStart(2, "0")}`;
 
+  const openCourseHistory = async (type: MeetingType) => {
+    setSelectedCourseType(type);
+    setLoadingHistory(true);
+    const res = await fetch(`/api/sessions?type=${encodeURIComponent(type)}`);
+    if (res.ok) {
+      const d = await res.json();
+      setCourseHistorySessions(d.sessions || []);
+    }
+    setLoadingHistory(false);
+  };
+
+  const openAddModalForDate = (dateStr: string, defaultType?: MeetingType) => {
+    const t = defaultType || selectedCourseType || "CASE_INTERNAL";
+    const rule = rules.find((r) => r.type === t);
+    const cfg = getMeetingConfig(t);
+    setNewForm({
+      type: t,
+      department: rule?.department || "ALL",
+      title: rule?.name || cfg.label,
+      date: dateStr,
+      startTime: rule?.defaultStartTime || cfg.defaultStartTime,
+      endTime: rule?.defaultEndTime || cfg.defaultEndTime,
+      location: rule?.defaultLocation || cfg.defaultLocation,
+      hostId: "",
+      hostName: "",
+      lectureTopic: "",
+      speakerAffiliation: "",
+    });
+    setShowAddModal(true);
+  };
+
+  const handleDeleteSession = async (s: MeetingSession, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!confirm(`確定要刪除 ${s.date}「${s.title}」（主持：${s.hostName}）嗎？`)) return;
+    const res = await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
+    if (res.ok) {
+      await onRefresh();
+      if (selectedCourseType) {
+        await openCourseHistory(selectedCourseType);
+      }
+    }
+  };
+
   const calendarCells = useMemo(() => {
     const firstDay = new Date(year, month - 1, 1);
-    const startDow = firstDay.getDay(); // 0=Sun
+    const startDow = firstDay.getDay();
     const daysInMonth = new Date(year, month, 0).getDate();
     const cells: { date: string | null; day: number | null }[] = [];
     for (let i = 0; i < startDow; i++) cells.push({ date: null, day: null });
@@ -104,7 +159,7 @@ export default function ScheduleCalendar({
   const handleAutoSchedule = async () => {
     if (
       !confirm(
-        `確定要執行 ${year} 年 ${month} 月「一鍵自動排課」嗎？\n（已鎖定 🔒 的場次將會保留，未鎖定的場次會依規則與醫師喜好重新最佳化）`
+        `確定要依「課程規則庫 (18類)」與「醫師喜好」執行 ${year} 年 ${month} 月自動排課嗎？\n（已鎖定 🔒 的場次將會保留）`
       )
     ) {
       return;
@@ -195,6 +250,9 @@ export default function ScheduleCalendar({
     if (res.ok) {
       setShowAddModal(false);
       await onRefresh();
+      if (selectedCourseType) {
+        await openCourseHistory(selectedCourseType);
+      }
     }
   };
 
@@ -236,7 +294,7 @@ export default function ScheduleCalendar({
 
           <button
             type="button"
-            onClick={() => setShowAddModal(true)}
+            onClick={() => openAddModalForDate(`${monthPrefix}-15`)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             <Plus className="h-4 w-4" />
@@ -269,43 +327,46 @@ export default function ScheduleCalendar({
         </div>
       </div>
 
-      {/* Legend & Hint */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600">
-        <div className="flex flex-wrap items-center gap-2">
-          {MEETING_TYPE_LIST.map((m) => (
-            <span
-              key={m.type}
-              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-medium ${m.colorBg} ${m.colorText} ${m.colorBorder}`}
-            >
-              {m.shortLabel}
-            </span>
-          ))}
-        </div>
-        <span className="text-slate-500">
-          提示：可直接<strong>拖曳課程卡片</strong>到其他日期調整位置，或點卡片進入作業／簽到／匯出頁
-        </span>
-      </div>
-
-      {swapMode && (
-        <div className="flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
-          <span>
-            <strong>對調模式已開啟：</strong>
-            {swapSourceId
-              ? "已選取第 1 場課程，請點擊第 2 場課程完成主持醫師對調！"
-              : "請依序點擊兩場課程卡片以對調主持醫師。"}
+      {/* #4 Clickable 18 Course Filter Bar (Click any course -> show past-to-future table!) */}
+      <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
+          <span className="font-semibold text-slate-700">
+            <History className="mr-1 inline h-3.5 w-3.5 text-sky-600" />
+            點選下方任一課程，即可只顯示「該課程歷年～未來完整排課總表」：
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              setSwapMode(null);
-              setSwapSourceId(null);
-            }}
-            className="rounded bg-amber-200/70 px-2.5 py-1 text-xs font-semibold"
-          >
-            取消對調
-          </button>
+          {selectedCourseType && (
+            <button
+              type="button"
+              onClick={() => setSelectedCourseType(null)}
+              className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1 text-xs font-bold text-white hover:bg-slate-900"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              返回全院月曆畫面
+            </button>
+          )}
         </div>
-      )}
+        <div className="flex flex-wrap gap-1.5">
+          {MEETING_TYPE_LIST.map((m) => {
+            const active = selectedCourseType === m.type;
+            return (
+              <button
+                key={m.type}
+                type="button"
+                onClick={() =>
+                  active ? setSelectedCourseType(null) : openCourseHistory(m.type)
+                }
+                className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                  active
+                    ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                    : `${m.colorBg} ${m.colorText} ${m.colorBorder} hover:opacity-80`
+                }`}
+              >
+                {m.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {autoMessage && (
         <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm font-medium text-sky-900">
@@ -313,131 +374,263 @@ export default function ScheduleCalendar({
         </div>
       )}
 
-      {/* Calendar Grid */}
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="grid min-w-[820px] grid-cols-7 border-b border-slate-200 bg-slate-50 text-center text-xs font-bold text-slate-600">
-          {["週日", "週一", "週二", "週三", "週四", "週五", "週六"].map((w) => (
-            <div key={w} className="py-2.5">
-              {w}
+      {/* #4 SINGLE COURSE PAST-TO-FUTURE TABLE */}
+      {selectedCourseType ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                {getMeetingConfig(selectedCourseType).label} — 歷年到未來完整排課總表
+              </h3>
+              <p className="text-xs text-slate-500">
+                共 {courseHistorySessions.length} 場紀錄（按日期由過去到未來排列）
+              </p>
             </div>
-          ))}
-        </div>
+            <button
+              type="button"
+              onClick={() => openAddModalForDate(`${monthPrefix}-15`, selectedCourseType)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+            >
+              <Plus className="h-4 w-4" />
+              新增一場「{getMeetingConfig(selectedCourseType).shortLabel}」
+            </button>
+          </div>
 
-        <div className="grid min-w-[820px] grid-cols-7 divide-x divide-y divide-slate-100">
-          {calendarCells.map((cell, idx) => {
-            const daySessions = cell.date ? sessionsByDate[cell.date] || [] : [];
-            return (
-              <div
-                key={idx}
-                onDragOver={(e) => {
-                  if (cell.date) e.preventDefault();
-                }}
-                onDrop={() => {
-                  if (cell.date) handleDropOnDate(cell.date);
-                }}
-                className={`min-h-[126px] p-1.5 transition-colors ${
-                  cell.date ? "bg-white hover:bg-slate-50/50" : "bg-slate-50/60"
-                }`}
-              >
-                {cell.day && (
-                  <div className="mb-1 flex items-center justify-between px-1">
-                    <span className="text-xs font-semibold text-slate-500">
-                      {cell.day}
-                    </span>
-                    {daySessions.length > 0 && (
-                      <span className="text-[10px] text-slate-400">
-                        {daySessions.length} 場
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  {daySessions.map((s) => {
-                    const cfg = MEETING_TYPES[s.type];
-                    const warns = conflicts[s.id] || [];
-                    const isSelectedSwap = swapSourceId === s.id;
-                    const cardInner = (
-                      <div
-                        draggable={!swapMode}
-                        onDragStart={() => setDraggingId(s.id)}
-                        onClick={(e) => {
-                          if (swapMode) {
-                            e.preventDefault();
-                            handleSessionClickInSwap(s.id);
-                          }
-                        }}
-                        className={`group rounded-lg border p-1.5 text-left text-xs transition ${
-                          cfg.colorBg
-                        } ${cfg.colorBorder} ${
-                          isSelectedSwap
-                            ? "ring-2 ring-amber-500"
-                            : "hover:shadow-sm"
-                        } ${swapMode ? "cursor-pointer" : "cursor-grab"}`}
-                      >
-                        <div className="flex items-start justify-between gap-1">
-                          <span className={`font-bold leading-tight ${cfg.colorText}`}>
-                            {s.title}
-                          </span>
+          {loadingHistory ? (
+            <div className="py-10 text-center text-sm text-slate-400">載入歷年排課資料中...</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="p-2.5">日期／時段</th>
+                    <th className="p-2.5">地點</th>
+                    <th className="p-2.5">主持醫師／講者</th>
+                    <th className="p-2.5">報告／專師</th>
+                    <th className="p-2.5">個案／期刊／講題</th>
+                    <th className="p-2.5">狀態</th>
+                    <th className="p-2.5">簽到</th>
+                    <th className="p-2.5 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {courseHistorySessions.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50">
+                      <td className="whitespace-nowrap p-2.5 text-xs font-semibold">
+                        {s.date} {s.startTime}-{s.endTime}
+                      </td>
+                      <td className="p-2.5 text-xs text-slate-600">{s.location}</td>
+                      <td className="p-2.5 text-xs font-bold text-slate-800">{s.hostName}</td>
+                      <td className="p-2.5 text-xs text-slate-600">{s.presenterName || "-"}</td>
+                      <td className="max-w-[240px] truncate p-2.5 text-xs text-slate-600">
+                        {s.patientChartNo
+                          ? `${s.patientChartNo} (${s.patientBedNo}) ${s.patientDiagnosis}`
+                          : s.journalTitle || s.lectureTopic || "-"}
+                      </td>
+                      <td className="p-2.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            STATUS_LABELS[s.status].color
+                          }`}
+                        >
+                          {STATUS_LABELS[s.status].label}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-xs">{s.attendances.length} 人</td>
+                      <td className="whitespace-nowrap p-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Link
+                            href={`/sessions/${s.id}`}
+                            className="rounded bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-700"
+                          >
+                            進入管理
+                          </Link>
                           <button
                             type="button"
-                            onClick={(e) => toggleLock(s, e)}
-                            title={s.locked ? "已鎖定（自動排課不覆蓋）" : "未鎖定"}
-                            className="shrink-0 text-slate-400 hover:text-slate-700"
+                            onClick={(e) => handleDeleteSession(s, e)}
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            title="刪除此場課程"
                           >
-                            {s.locked ? (
-                              <Lock className="h-3 w-3 text-slate-600" />
-                            ) : (
-                              <Unlock className="h-3 w-3 opacity-40 group-hover:opacity-100" />
-                            )}
+                            <Trash2 className="h-4 w-4" />
                           </button>
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-600">
-                          {s.startTime} · 主持: <strong>{s.hostName}</strong>
-                        </div>
-                        {s.presenterName && (
-                          <div className="text-[10px] text-slate-500">
-                            報告/專師: {s.presenterName}
-                          </div>
-                        )}
-                        <div className="mt-1 flex items-center justify-between gap-1">
-                          <span
-                            className={`rounded px-1 py-0.5 text-[10px] font-medium ${
-                              STATUS_LABELS[s.status].color
-                            }`}
-                          >
-                            {STATUS_LABELS[s.status].label}
-                          </span>
-                          <span className="text-[10px] text-slate-500">
-                            簽到 {s.attendances.length}
-                          </span>
-                        </div>
-                        {warns.length > 0 && (
-                          <div
-                            className="mt-1 flex items-center gap-1 rounded bg-rose-100 px-1 py-0.5 text-[10px] font-medium text-rose-800"
-                            title={warns.map((w) => w.message).join("\n")}
-                          >
-                            <AlertTriangle className="h-3 w-3 shrink-0" />
-                            <span className="truncate">{warns[0].message}</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-
-                    return swapMode ? (
-                      <div key={s.id}>{cardInner}</div>
-                    ) : (
-                      <Link key={s.id} href={`/sessions/${s.id}`} className="block">
-                        {cardInner}
-                      </Link>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
+                      </td>
+                    </tr>
+                  ))}
+                  {courseHistorySessions.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-sm text-slate-400">
+                        此課程目前尚無任何排課紀錄，可點擊右上角手動新增或執行自動排課。
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-      </div>
+      ) : (
+        <>
+          {swapMode && (
+            <div className="flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+              <span>
+                <strong>對調模式已開啟：</strong>
+                {swapSourceId
+                  ? "已選取第 1 場課程，請點擊第 2 場課程完成主持醫師對調！"
+                  : "請依序點擊兩場課程卡片以對調主持醫師。"}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSwapMode(null);
+                  setSwapSourceId(null);
+                }}
+                className="rounded bg-amber-200/70 px-2.5 py-1 text-xs font-semibold"
+              >
+                取消對調
+              </button>
+            </div>
+          )}
+
+          {/* Monthly Calendar Grid with Per-Day + Button & Per-Card Delete Button (#3) */}
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="grid min-w-[840px] grid-cols-7 border-b border-slate-200 bg-slate-50 text-center text-xs font-bold text-slate-600">
+              {["週日", "週一", "週二", "週三", "週四", "週五", "週六"].map((w) => (
+                <div key={w} className="py-2.5">
+                  {w}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid min-w-[840px] grid-cols-7 divide-x divide-y divide-slate-100">
+              {calendarCells.map((cell, idx) => {
+                const daySessions = cell.date ? sessionsByDate[cell.date] || [] : [];
+                return (
+                  <div
+                    key={idx}
+                    onDragOver={(e) => {
+                      if (cell.date) e.preventDefault();
+                    }}
+                    onDrop={() => {
+                      if (cell.date) handleDropOnDate(cell.date);
+                    }}
+                    className={`group/day min-h-[130px] p-1.5 transition-colors ${
+                      cell.date ? "bg-white hover:bg-slate-50/60" : "bg-slate-50/60"
+                    }`}
+                  >
+                    {cell.day && cell.date && (
+                      <div className="mb-1 flex items-center justify-between px-1">
+                        <span className="text-xs font-semibold text-slate-500">
+                          {cell.day}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openAddModalForDate(cell.date!)}
+                          title={`於 ${cell.date} 手動加課`}
+                          className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-semibold text-sky-600 opacity-50 hover:bg-sky-50 group-hover/day:opacity-100"
+                        >
+                          <Plus className="h-3 w-3" />
+                          加課
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      {daySessions.map((s) => {
+                        const cfg = getMeetingConfig(s.type);
+                        const warns = conflicts[s.id] || [];
+                        const isSelectedSwap = swapSourceId === s.id;
+                        const cardInner = (
+                          <div
+                            draggable={!swapMode}
+                            onDragStart={() => setDraggingId(s.id)}
+                            onClick={(e) => {
+                              if (swapMode) {
+                                e.preventDefault();
+                                handleSessionClickInSwap(s.id);
+                              }
+                            }}
+                            className={`group rounded-lg border p-1.5 text-left text-xs transition ${
+                              cfg.colorBg
+                            } ${cfg.colorBorder} ${
+                              isSelectedSwap ? "ring-2 ring-amber-500" : "hover:shadow-sm"
+                            } ${swapMode ? "cursor-pointer" : "cursor-grab"}`}
+                          >
+                            <div className="flex items-start justify-between gap-1">
+                              <span className={`font-bold leading-tight ${cfg.colorText}`}>
+                                {s.title}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleLock(s, e)}
+                                  title={s.locked ? "已鎖定" : "未鎖定"}
+                                  className="rounded p-0.5 text-slate-400 hover:text-slate-700"
+                                >
+                                  {s.locked ? (
+                                    <Lock className="h-3 w-3 text-slate-600" />
+                                  ) : (
+                                    <Unlock className="h-3 w-3 opacity-40 group-hover:opacity-100" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDeleteSession(s, e)}
+                                  title="刪除此課程"
+                                  className="rounded p-0.5 text-slate-400 opacity-60 hover:bg-rose-100 hover:text-rose-600 group-hover:opacity-100"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-600">
+                              {s.startTime} · 主持: <strong>{s.hostName}</strong>
+                            </div>
+                            {s.presenterName && (
+                              <div className="text-[10px] text-slate-500">
+                                報告/專師: {s.presenterName}
+                              </div>
+                            )}
+                            <div className="mt-1 flex items-center justify-between gap-1">
+                              <span
+                                className={`rounded px-1 py-0.5 text-[10px] font-medium ${
+                                  STATUS_LABELS[s.status].color
+                                }`}
+                              >
+                                {STATUS_LABELS[s.status].label}
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                簽到 {s.attendances.length}
+                              </span>
+                            </div>
+                            {warns.length > 0 && (
+                              <div
+                                className="mt-1 flex items-center gap-1 rounded bg-rose-100 px-1 py-0.5 text-[10px] font-medium text-rose-800"
+                                title={warns.map((w) => w.message).join("\n")}
+                              >
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                <span className="truncate">{warns[0].message}</span>
+                              </div>
+                            )}
+                          </div>
+                        );
+
+                        return swapMode ? (
+                          <div key={s.id}>{cardInner}</div>
+                        ) : (
+                          <Link key={s.id} href={`/sessions/${s.id}`} className="block">
+                            {cardInner}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Manual Add Session Modal */}
       {showAddModal && (
@@ -460,28 +653,24 @@ export default function ScheduleCalendar({
             <div className="mt-4 space-y-3 text-sm">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block font-medium text-slate-700">會議類別</label>
+                  <label className="mb-1 block font-medium text-slate-700">課程類別（18種）</label>
                   <select
                     value={newForm.type}
                     onChange={(e) => {
                       const t = e.target.value as MeetingType;
-                      const cfg = MEETING_TYPES[t];
+                      const rule = rules.find((r) => r.type === t);
+                      const cfg = getMeetingConfig(t);
                       setNewForm((f) => ({
                         ...f,
                         type: t,
-                        title: cfg.label,
-                        startTime: cfg.defaultStartTime,
-                        endTime: cfg.defaultEndTime,
-                        location: cfg.defaultLocation,
-                        department:
-                          t === "MORNING_INTERNAL"
-                            ? "INTERNAL"
-                            : t === "MORNING_SURGERY"
-                            ? "SURGERY"
-                            : "ALL",
+                        title: rule?.name || cfg.label,
+                        startTime: rule?.defaultStartTime || cfg.defaultStartTime,
+                        endTime: rule?.defaultEndTime || cfg.defaultEndTime,
+                        location: rule?.defaultLocation || cfg.defaultLocation,
+                        department: rule?.department || "ALL",
                       }));
                     }}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                   >
                     {MEETING_TYPE_LIST.map((m) => (
                       <option key={m.type} value={m.type}>
@@ -501,11 +690,13 @@ export default function ScheduleCalendar({
                         department: e.target.value as MeetingSession["department"],
                       }))
                     }
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                   >
-                    <option value="INTERNAL">{DEPARTMENT_LABELS.INTERNAL}</option>
-                    <option value="SURGERY">{DEPARTMENT_LABELS.SURGERY}</option>
-                    <option value="ALL">{DEPARTMENT_LABELS.ALL}</option>
+                    {Object.entries(DEPARTMENT_LABELS).map(([k, lbl]) => (
+                      <option key={k} value={k}>
+                        {lbl}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -561,18 +752,18 @@ export default function ScheduleCalendar({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium text-slate-700">院內主持醫師</label>
+                  <label className="mb-1 block font-medium text-slate-700">院內主持醫師（手動不限喜好）</label>
                   <select
                     value={newForm.hostId}
                     onChange={(e) => setNewForm((f) => ({ ...f, hostId: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                   >
                     <option value="">（院外講師／手動輸入）</option>
                     {staff
                       .filter((s) => s.role === "CHIEF" || s.role === "VS")
                       .map((s) => (
                         <option key={s.id} value={s.id}>
-                          {s.name} ({DEPARTMENT_LABELS[s.department]})
+                          {s.name} ({s.subspecialty || DEPARTMENT_LABELS[s.department]})
                         </option>
                       ))}
                   </select>
@@ -586,7 +777,7 @@ export default function ScheduleCalendar({
                     <input
                       value={newForm.hostName}
                       onChange={(e) => setNewForm((f) => ({ ...f, hostName: e.target.value }))}
-                      placeholder="例如：張博仁 教授"
+                      placeholder="例如：謝為忠 副院長"
                       className="w-full rounded-lg border border-slate-300 px-3 py-2"
                     />
                   </div>
@@ -595,7 +786,6 @@ export default function ScheduleCalendar({
                     <input
                       value={newForm.lectureTopic}
                       onChange={(e) => setNewForm((f) => ({ ...f, lectureTopic: e.target.value }))}
-                      placeholder="Grand Round / 全院演講主題"
                       className="w-full rounded-lg border border-slate-300 px-3 py-2"
                     />
                   </div>

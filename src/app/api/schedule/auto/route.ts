@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
-import { listSessions, listStaff, replaceUnlockedMonthSessions } from "@/lib/store";
+import {
+  listCourseRules,
+  listSessions,
+  listStaff,
+  replaceUnlockedMonthSessions,
+} from "@/lib/store";
 import { AutoScheduleRequest, generateMonthlySchedule } from "@/lib/scheduler";
 
 export async function POST(req: NextRequest) {
@@ -13,16 +18,17 @@ export async function POST(req: NextRequest) {
     const month = Number(body.month) || new Date().getMonth() + 1;
     const monthPrefix = `${year}-${String(month).padStart(2, "0")}`;
 
-    const [staff, existing] = await Promise.all([listStaff(), listSessions(monthPrefix)]);
+    const [staff, existing, rules] = await Promise.all([
+      listStaff(),
+      listSessions(monthPrefix),
+      listCourseRules(),
+    ]);
+
     const result = generateMonthlySchedule(
-      {
-        year,
-        month,
-        enabledTypes: body.enabledTypes,
-        defaultRooms: body.defaultRooms,
-      },
+      { year, month, enabledTypes: body.enabledTypes },
       staff,
-      existing
+      existing,
+      rules
     );
 
     await replaceUnlockedMonthSessions(monthPrefix, result.created);

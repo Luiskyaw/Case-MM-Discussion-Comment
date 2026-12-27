@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { deleteSession, getSessionByIdOrToken, saveSession } from "@/lib/store";
 import { isAdminAuthenticated } from "@/lib/auth";
+import { cloudTrialHisAdapter } from "@/lib/integrations/his-adapter";
 
 export async function GET(
   _req: NextRequest,
@@ -31,12 +32,20 @@ export async function PATCH(
       | "SELECT_CASE"
       | "SUBMIT_DISCUSSION"
       | "ATTACH_SUMMARY"
+      | "ATTACH_ADMISSION_NOTE"
       | "HOST_REVIEW"
+      | "CHIEF_REVIEW"
       | "JOURNAL_ASSIGN"
+      | "UPDATE_SIGNIN_SETTINGS"
       | undefined;
 
-    // Admin-only actions require admin auth
-    if (mode === "ADMIN_EDIT" || mode === "ATTACH_SUMMARY" || !mode) {
+    if (
+      mode === "ADMIN_EDIT" ||
+      mode === "ATTACH_SUMMARY" ||
+      mode === "ATTACH_ADMISSION_NOTE" ||
+      mode === "UPDATE_SIGNIN_SETTINGS" ||
+      !mode
+    ) {
       if (!(await isAdminAuthenticated())) {
         return NextResponse.json({ error: "需要教研部管理員權限" }, { status: 401 });
       }
@@ -78,9 +87,17 @@ export async function PATCH(
         session.status = "CASE_SELECTED";
       }
     } else if (mode === "SUBMIT_DISCUSSION") {
+      // Lock student edits once teacher has finished grading!
+      if (session.hostReviewedAt || session.status === "HOST_REVIEWED" || session.status === "COMPLETED") {
+        return NextResponse.json(
+          { error: "主治醫師已完成批改，學員無法再修改作業內容。" },
+          { status: 403 }
+        );
+      }
       session.discussionText = body.discussionText ?? session.discussionText;
       session.discussionAuthorId = body.discussionAuthorId ?? session.discussionAuthorId;
       session.discussionAuthorName = body.discussionAuthorName ?? session.discussionAuthorName;
+      session.studentSignatureData = body.studentSignatureData ?? session.studentSignatureData;
       session.discussionSubmittedAt = new Date().toISOString();
       if (body.mmCategory !== undefined) session.mmCategory = body.mmCategory;
       if (body.mmRootCause !== undefined) session.mmRootCause = body.mmRootCause;
@@ -90,25 +107,54 @@ export async function PATCH(
         session.status === "LIST_READY" ||
         session.status === "CASE_SELECTED"
       ) {
-        session.status = session.type === "JOURNAL_CLUB" ? "SUMMARY_ATTACHED" : "DISCUSSION_SUBMITTED";
+        session.status =
+          session.type.startsWith("JOURNAL") ? "SUMMARY_ATTACHED" : "DISCUSSION_SUBMITTED";
       }
     } else if (mode === "ATTACH_SUMMARY") {
       session.caseSummaryFileName = body.caseSummaryFileName ?? session.caseSummaryFileName;
       session.caseSummaryFileData = body.caseSummaryFileData ?? session.caseSummaryFileData;
       session.caseSummaryText = body.caseSummaryText ?? session.caseSummaryText;
-      if (session.status !== "COMPLETED") {
+      if (session.status !== "HOST_REVIEWED" && session.status !== "COMPLETED") {
         session.status = "SUMMARY_ATTACHED";
       }
+    } else if (mode === "ATTACH_ADMISSION_NOTE") {
+      if (body.source === "MOCK_HIS") {
+        const fetched = await cloudTrialHisAdapter.fetchAdmissionNote({
+          chartNo: session.patientChartNo,
+          diagnosis: session.patientDiagnosis,
+          bedNo: session.patientBedNo,
+        });
+        session.admissionNoteText = fetched.text;
+      } else {
+        session.admissionNoteText = body.admissionNoteText ?? session.admissionNoteText;
+        session.admissionNoteFileName = body.admissionNoteFileName ?? session.admissionNoteFileName;
+        session.admissionNoteFileData = body.admissionNoteFileData ?? session.admissionNoteFileData;
+      }
     } else if (mode === "HOST_REVIEW") {
+      session.teacherRevisedText = body.teacherRevisedText ?? session.teacherRevisedText;
       session.hostComment = body.hostComment ?? session.hostComment;
       session.hostRating = body.hostRating ?? session.hostRating;
       session.hostSignatureData = body.hostSignatureData ?? session.hostSignatureData;
       session.hostReviewedAt = new Date().toISOString();
       if (body.mmRootCause !== undefined) session.mmRootCause = body.mmRootCause;
       if (body.mmImprovement !== undefined) session.mmImprovement = body.mmImprovement;
+      session.status = session.chiefReviewedAt ? "COMPLETED" : "HOST_REVIEWED";
+    } else if (mode === "CHIEF_REVIEW") {
+      session.chiefReviewerName = body.chiefReviewerName ?? session.chiefReviewerName;
+      session.chiefComment = body.chiefComment ?? session.chiefComment;
+      session.chiefSignatureData = body.chiefSignatureData ?? session.chiefSignatureData;
+      session.chiefReviewedAt = new Date().toISOString();
       session.status = "COMPLETED";
+    } else if (mode === "UPDATE_SIGNIN_SETTINGS") {
+      if (body.rotatePin) {
+        session.signInPin = String(Math.floor(1000 + Math.random() * 9000));
+      } else if (body.signInPin !== undefined) {
+        session.signInPin = String(body.signInPin);
+      }
+      if (body.signInPinRequired !== undefined) session.signInPinRequired = Boolean(body.signInPinRequired);
+      if (body.signInOpen !== undefined) session.signInOpen = Boolean(body.signInOpen);
+      if (Array.isArray(body.customSignInIds)) session.customSignInIds = body.customSignInIds;
     } else {
-      // General ADMIN_EDIT
       const updatableKeys = [
         "title",
         "date",
@@ -125,6 +171,7 @@ export async function PATCH(
         "patientChartNo",
         "patientBedNo",
         "patientDiagnosis",
+        "admissionNoteText",
         "journalTitle",
         "articleTitle",
         "journalDate",
@@ -138,6 +185,9 @@ export async function PATCH(
         "caseSummaryText",
         "hostComment",
         "hostRating",
+        "chiefReviewerName",
+        "chiefComment",
+        "customSignInIds",
       ] as const;
       for (const k of updatableKeys) {
         if (body[k] !== undefined) {

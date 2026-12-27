@@ -9,17 +9,25 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  KeyRound,
+  Lock,
   Presentation,
   Printer,
+  RefreshCw,
   Save,
   ShieldAlert,
   Trash2,
+  Unlock,
   Upload,
+  UserCheck,
   UserPlus,
+  Users,
+  X,
 } from "lucide-react";
 import {
   DEPARTMENT_LABELS,
-  MEETING_TYPES,
+  getMeetingConfig,
+  HOSPITAL_NAME,
   MeetingSession,
   ROLE_LABELS,
   STATUS_LABELS,
@@ -39,20 +47,15 @@ export default function SessionManagePage() {
   const [notice, setNotice] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [manualAttendeeId, setManualAttendeeId] = useState("");
+  const [showRosterModal, setShowRosterModal] = useState(false);
 
   const load = useCallback(async () => {
     const [sesRes, stRes] = await Promise.all([
       fetch(`/api/sessions/${id}`),
       fetch("/api/staff"),
     ]);
-    if (sesRes.ok) {
-      const d = await sesRes.json();
-      setSession(d.session);
-    }
-    if (stRes.ok) {
-      const d = await stRes.json();
-      setStaff(d.staff || []);
-    }
+    if (sesRes.ok) setSession((await sesRes.json()).session);
+    if (stRes.ok) setStaff((await stRes.json()).staff || []);
     setLoading(false);
   }, [id]);
 
@@ -62,7 +65,7 @@ export default function SessionManagePage() {
 
   const showNotice = (msg: string) => {
     setNotice(msg);
-    setTimeout(() => setNotice(""), 3000);
+    setTimeout(() => setNotice(""), 4000);
   };
 
   const handleSaveBasic = async () => {
@@ -86,6 +89,7 @@ export default function SessionManagePage() {
         patientChartNo: session.patientChartNo,
         patientBedNo: session.patientBedNo,
         patientDiagnosis: session.patientDiagnosis,
+        admissionNoteText: session.admissionNoteText,
         journalTitle: session.journalTitle,
         articleTitle: session.articleTitle,
         journalDate: session.journalDate,
@@ -96,15 +100,56 @@ export default function SessionManagePage() {
         mmImprovement: session.mmImprovement,
         isConfidential: session.isConfidential,
         caseSummaryText: session.caseSummaryText,
+        customSignInIds: session.customSignInIds,
       }),
     });
     setSaving(false);
     if (res.ok) {
-      const d = await res.json();
-      setSession(d.session);
+      setSession((await res.json()).session);
       showNotice("已儲存會議設定！");
     } else {
       showNotice("儲存失敗（請確認已登入教研部控制台）");
+    }
+  };
+
+  const updateSignInSettings = async (patch: {
+    rotatePin?: boolean;
+    signInPinRequired?: boolean;
+    signInOpen?: boolean;
+    customSignInIds?: string[];
+  }) => {
+    if (!session) return;
+    const res = await fetch(`/api/sessions/${session.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ _mode: "UPDATE_SIGNIN_SETTINGS", ...patch }),
+    });
+    if (res.ok) {
+      setSession((await res.json()).session);
+      showNotice("已更新現場防代簽設定！");
+    }
+  };
+
+  const handleAutoSignMissingVS = async () => {
+    if (!session) return;
+    if (
+      !confirm(
+        "確定要將本場簽到單中「所有尚未簽名的主治醫師」一鍵自動電子簽到嗎？\n（未來串接 HIS 後將自動帶入各醫師電子手繪簽名檔）"
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/sessions/${session.id}/attendance`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "AUTO_SIGN_MISSING_VS" }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      setSession(d.session);
+      showNotice(`已完成！共自動為 ${d.addedCount} 位未簽名主治醫師補完電子簽到。`);
+    } else {
+      showNotice(d.error || "自動補簽失敗");
     }
   };
 
@@ -123,6 +168,19 @@ export default function SessionManagePage() {
     }
   };
 
+  const handleFetchHisAdmissionNote = async () => {
+    if (!session) return;
+    const res = await fetch(`/api/sessions/${session.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ _mode: "ATTACH_ADMISSION_NOTE", source: "MOCK_HIS" }),
+    });
+    if (res.ok) {
+      setSession((await res.json()).session);
+      showNotice("已從 HIS 介面匯入該個案 Admission Note（去識別化範例）！");
+    }
+  };
+
   const handleSelectCandidate = async (candidateId: string) => {
     if (!session) return;
     const res = await fetch(`/api/sessions/${session.id}`, {
@@ -131,36 +189,30 @@ export default function SessionManagePage() {
       body: JSON.stringify({ _mode: "SELECT_CASE", candidateId }),
     });
     if (res.ok) {
-      const d = await res.json();
-      setSession(d.session);
-      showNotice("已選定今日討論個案，並帶入封面與作業表單！");
+      setSession((await res.json()).session);
+      showNotice("已選定今日討論個案！");
     }
   };
 
   const handleUploadCaseSummaryPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!session || !e.target.files?.[0]) return;
     const file = e.target.files[0];
-    if (file.size > 4 * 1024 * 1024) {
-      alert("試用階段單一 PDF 請小於 4MB");
-      return;
-    }
+    if (file.size > 4 * 1024 * 1024) return alert("單一 PDF 請小於 4MB");
     const reader = new FileReader();
     reader.onload = async () => {
-      const dataUrl = reader.result as string;
       const res = await fetch(`/api/sessions/${session.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           _mode: "ATTACH_SUMMARY",
           caseSummaryFileName: file.name,
-          caseSummaryFileData: dataUrl,
+          caseSummaryFileData: reader.result as string,
           caseSummaryText: session.caseSummaryText,
         }),
       });
       if (res.ok) {
-        const d = await res.json();
-        setSession(d.session);
-        showNotice(`已上傳病歷摘要「${file.name}」，匯出 PDF 時將自動合併於 Discussion 後方！`);
+        setSession((await res.json()).session);
+        showNotice(`已上傳病歷摘要「${file.name}」，匯出 PDF 時將自動合併！`);
       }
     };
     reader.readAsDataURL(file);
@@ -178,13 +230,13 @@ export default function SessionManagePage() {
         name: st.name,
         role: st.role,
         department: st.department,
+        signatureData: st.signatureImageUrl || "",
         method: "ADMIN_MANUAL",
         note: "教研部後台補登",
       }),
     });
     if (res.ok) {
-      const d = await res.json();
-      setSession(d.session);
+      setSession((await res.json()).session);
       setManualAttendeeId("");
       showNotice(`已為 ${st.name} 完成補登簽到`);
     }
@@ -205,21 +257,27 @@ export default function SessionManagePage() {
     if (res.ok) router.push("/");
   };
 
-  if (loading) {
-    return <div className="p-10 text-center text-slate-500">載入會議資料中...</div>;
-  }
+  const toggleCustomSignIn = (staffId: string) => {
+    if (!session) return;
+    const set = new Set(session.customSignInIds || []);
+    if (set.has(staffId)) set.delete(staffId);
+    else set.add(staffId);
+    setSession({ ...session, customSignInIds: Array.from(set) });
+  };
+
+  if (loading) return <div className="p-10 text-center text-slate-500">載入會議資料中...</div>;
   if (!session) {
     return (
       <div className="p-10 text-center">
         <p className="text-slate-600">找不到該場會議</p>
         <Link href="/" className="mt-3 inline-block text-sky-600 underline">
-          返回教研部控制台
+          返回控制台
         </Link>
       </div>
     );
   }
 
-  const cfg = MEETING_TYPES[session.type];
+  const cfg = getMeetingConfig(session.type);
   const isCaseModel = cfg.workflowModel === "CASE";
   const isJournal = cfg.workflowModel === "JOURNAL";
   const isLecture = cfg.workflowModel === "LECTURE";
@@ -237,7 +295,7 @@ export default function SessionManagePage() {
               返回控制台
             </Link>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-bold text-slate-900">{session.title}</h1>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -254,7 +312,7 @@ export default function SessionManagePage() {
                 )}
               </div>
               <p className="text-xs text-slate-500">
-                {session.date} · {session.startTime}-{session.endTime} · {session.location} · {cfg.ruleSummary}
+                {HOSPITAL_NAME} · {session.date} · {session.startTime}-{session.endTime} · {session.location}
               </p>
             </div>
           </div>
@@ -265,7 +323,7 @@ export default function SessionManagePage() {
               className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
             >
               <FileText className="h-3.5 w-3.5" />
-              下載 PDF
+              PDF
             </a>
             <a
               href={`/api/export?format=xlsx&sessionId=${session.id}`}
@@ -315,26 +373,104 @@ export default function SessionManagePage() {
           </div>
         )}
 
-        {/* Section 1: QR Codes & Shareable Links */}
+        {/* #10 Anti-Proxy Sign-in Control Bar */}
+        <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500 text-white">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-amber-950">
+                  現場防代簽控制（防止學生互傳連結不出席卻簽到）
+                </div>
+                <div className="text-xs text-amber-800">
+                  目前現場 4 碼驗證碼：
+                  <span className="ml-1 inline-block rounded bg-white px-2.5 py-0.5 font-mono text-base font-extrabold tracking-widest text-rose-700 shadow-sm">
+                    {session.signInPin || "未設定"}
+                  </span>
+                  （僅在會議室現場公布；系統同時鎖定單一手機限簽 1 人）
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => updateSignInSettings({ rotatePin: true })}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                刷新 4 碼驗證碼
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateSignInSettings({ signInPinRequired: !session.signInPinRequired })
+                }
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                  session.signInPinRequired
+                    ? "bg-amber-600 text-white"
+                    : "border border-slate-300 bg-white text-slate-600"
+                }`}
+              >
+                {session.signInPinRequired ? "驗證碼：強制開啟" : "驗證碼：已關閉"}
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSignInSettings({ signInOpen: !session.signInOpen })}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold ${
+                  session.signInOpen
+                    ? "bg-emerald-600 text-white"
+                    : "bg-rose-600 text-white"
+                }`}
+              >
+                {session.signInOpen ? (
+                  <>
+                    <Unlock className="h-3.5 w-3.5" />
+                    簽到開放中（點此截止）
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-3.5 w-3.5" />
+                    簽到已截止（點此重開）
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* #5 & #6 & #8 Five Completely Independent QR Codes / Links */}
         <section>
           <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500">
-            一、專屬電子化作業與現場簽到連結（免登入帳號，直接分享給醫師與專師）
+            一、五大獨立專屬連結與 QR Code（彼此完全隔離，互不可見）
           </h2>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <QrCodeBox
               path={`/p/${session.accessToken}/signin`}
-              title="現場電子簽到（手機 QR 掃碼）"
-              subtitle="投影於會議室或貼至科內群組，支援手寫簽名"
+              title="1. 現場電子簽到 (QR)"
+              subtitle="獨立 QR 簽到，含 4 碼防代簽驗證"
             />
             <QrCodeBox
-              path={`/p/${session.accessToken}/signin?mode=kiosk`}
-              title="平板傳閱簽名表（Kiosk 模式）"
-              subtitle="列出全科主治醫師與專師格子，輪流點名手寫簽名"
+              path={`/p/${session.accessToken}/kiosk`}
+              title="2. 平板傳閱簽名表"
+              subtitle="獨立 Kiosk 傳閱格子，不混用 QR"
             />
             <QrCodeBox
-              path={`/p/${session.accessToken}/work`}
-              title="老師批改／學員作業繳交連結"
-              subtitle="專師填寫 Discussion · 主持醫師選案與寫 Comment"
+              path={`/p/${session.accessToken}/student`}
+              title="3. 學員作業繳交"
+              subtitle="專師填寫並簽名；改完後僅供檢視"
+            />
+            <QrCodeBox
+              path={`/p/${session.accessToken}/teacher`}
+              title="4. 主治醫師紅字批改"
+              subtitle="選案、紅字改內容、Comment 核章"
+            />
+            <QrCodeBox
+              path={`/p/${session.accessToken}/chief`}
+              title="5. 科部主任複簽"
+              subtitle="主治醫師批改後，科部主任複簽結案"
             />
           </div>
         </section>
@@ -395,7 +531,7 @@ export default function SessionManagePage() {
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">
-                {isLecture ? "演講者（院內選擇或下方手填）" : "主持醫師"}
+                {isLecture ? "演講者" : "主持醫師"}
               </label>
               <select
                 value={session.hostId || ""}
@@ -407,14 +543,14 @@ export default function SessionManagePage() {
                     hostName: chosen ? chosen.name : session.hostName,
                   });
                 }}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               >
                 <option value="">（自訂／院外講師）</option>
                 {staff
                   .filter((s) => s.role === "CHIEF" || s.role === "VS")
                   .map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} ({ROLE_LABELS[s.role]} / {DEPARTMENT_LABELS[s.department]})
+                      {s.name} ({s.subspecialty || DEPARTMENT_LABELS[s.department]})
                     </option>
                   ))}
               </select>
@@ -445,21 +581,20 @@ export default function SessionManagePage() {
                     presenterName: chosen ? chosen.name : "",
                   });
                 }}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               >
                 <option value="">（待指定／依選案帶入）</option>
                 {staff
-                  .filter((s) => s.role === "NP" || s.role === "RESIDENT")
+                  .filter((s) => s.role === "NP" || s.role === "RESIDENT" || s.role === "NURSE")
                   .map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} ({ROLE_LABELS[s.role]} / {DEPARTMENT_LABELS[s.department]})
+                      {s.name} ({s.subspecialty})
                     </option>
                   ))}
               </select>
             </div>
           </div>
 
-          {/* Type-specific Fields */}
           {isCaseModel && (
             <div className="mt-4 grid gap-3 rounded-lg bg-slate-50 p-4 text-sm sm:grid-cols-3">
               <div>
@@ -469,7 +604,6 @@ export default function SessionManagePage() {
                 <input
                   value={session.patientChartNo}
                   onChange={(e) => setSession({ ...session, patientChartNo: e.target.value })}
-                  placeholder="DEMO-8801"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                 />
               </div>
@@ -478,7 +612,6 @@ export default function SessionManagePage() {
                 <input
                   value={session.patientBedNo}
                   onChange={(e) => setSession({ ...session, patientBedNo: e.target.value })}
-                  placeholder="7A-02"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                 />
               </div>
@@ -487,7 +620,6 @@ export default function SessionManagePage() {
                 <input
                   value={session.patientDiagnosis}
                   onChange={(e) => setSession({ ...session, patientDiagnosis: e.target.value })}
-                  placeholder="Community-acquired pneumonia"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                 />
               </div>
@@ -496,84 +628,81 @@ export default function SessionManagePage() {
 
           {isJournal && (
             <div className="mt-4 grid gap-3 rounded-lg bg-amber-50/70 p-4 text-sm sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-amber-900">期刊雜誌名稱</label>
-                <input
-                  value={session.journalTitle}
-                  onChange={(e) => setSession({ ...session, journalTitle: e.target.value })}
-                  placeholder="NEJM / Lancet / JAMA"
-                  className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-amber-900">出版年月（近半年～一年）</label>
-                <input
-                  value={session.journalDate}
-                  onChange={(e) => setSession({ ...session, journalDate: e.target.value })}
-                  placeholder="2026-08"
-                  className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-amber-900">論文標題</label>
-                <input
-                  value={session.articleTitle}
-                  onChange={(e) => setSession({ ...session, articleTitle: e.target.value })}
-                  className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2"
-                />
-              </div>
+              <input
+                value={session.journalTitle}
+                onChange={(e) => setSession({ ...session, journalTitle: e.target.value })}
+                placeholder="期刊雜誌名稱"
+                className="rounded-lg border border-amber-200 bg-white px-3 py-2"
+              />
+              <input
+                value={session.journalDate}
+                onChange={(e) => setSession({ ...session, journalDate: e.target.value })}
+                placeholder="出版年月（近1-2年）"
+                className="rounded-lg border border-amber-200 bg-white px-3 py-2"
+              />
+              <input
+                value={session.articleTitle}
+                onChange={(e) => setSession({ ...session, articleTitle: e.target.value })}
+                placeholder="論文標題"
+                className="rounded-lg border border-amber-200 bg-white px-3 py-2"
+              />
             </div>
           )}
 
           {isLecture && (
             <div className="mt-4 grid gap-3 rounded-lg bg-purple-50/60 p-4 text-sm sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-purple-900">演講主題</label>
-                <input
-                  value={session.lectureTopic}
-                  onChange={(e) => setSession({ ...session, lectureTopic: e.target.value })}
-                  className="w-full rounded-lg border border-purple-200 bg-white px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-purple-900">演講者所屬機構／職稱</label>
-                <input
-                  value={session.speakerAffiliation}
-                  onChange={(e) => setSession({ ...session, speakerAffiliation: e.target.value })}
-                  className="w-full rounded-lg border border-purple-200 bg-white px-3 py-2"
-                />
-              </div>
+              <input
+                value={session.lectureTopic}
+                onChange={(e) => setSession({ ...session, lectureTopic: e.target.value })}
+                placeholder="演講主題"
+                className="rounded-lg border border-purple-200 bg-white px-3 py-2"
+              />
+              <input
+                value={session.speakerAffiliation}
+                onChange={(e) => setSession({ ...session, speakerAffiliation: e.target.value })}
+                placeholder="演講者單位／職稱"
+                className="rounded-lg border border-purple-200 bg-white px-3 py-2"
+              />
             </div>
           )}
         </section>
 
-        {/* Section 3: Inpatient Candidate List (for Morning / Case / M&M) */}
+        {/* Section 3: Inpatient List & #14 HIS Admission Note */}
         {isCaseModel && (
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h2 className="text-base font-bold text-slate-800">
-                  三、前一日住院名單匯入與選案（{session.type.startsWith("MORNING") ? "自動篩選 3 日內住院" : "該科系住院名單"}）
+                  三、HIS 住院名單匯入、選案與個案 Admission Note
                 </h2>
                 <p className="text-xs text-slate-500">
-                  試用階段可一鍵載入模擬 HIS 名單或貼上 CSV；未來部署於院內後自動串接 HIS 抓取。
+                  支援匯入前一日住院名單及該個案之 Admission Note（未來部署至院內自動串接大千 HIS）。
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => handleImportInpatients("MOCK_HIS")}
-                className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100"
-              >
-                一鍵匯入範例 HIS 住院名單（去識別化）
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleImportInpatients("MOCK_HIS")}
+                  className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100"
+                >
+                  一鍵匯入 HIS 住院名單
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFetchHisAdmissionNote}
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  一鍵匯入個案 Admission Note (HIS)
+                </button>
+              </div>
             </div>
 
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <div className="flex flex-col gap-2 sm:flex-row">
               <textarea
                 rows={2}
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
-                placeholder="或直接從 Excel 貼上（欄位：病歷號, 床號, 科別, 主治醫師, 診斷, 住院天數, 照顧專師）"
+                placeholder="或貼上 HIS Excel 住院名單（病歷號, 床號, 科別, 主治醫師, 診斷, 住院天數, 照顧專師）"
                 className="flex-1 rounded-lg border border-slate-300 p-2 text-xs"
               />
               <button
@@ -587,7 +716,7 @@ export default function SessionManagePage() {
             </div>
 
             {session.inpatients.length > 0 && (
-              <div className="mt-4 overflow-x-auto">
+              <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b bg-slate-50 text-slate-600">
@@ -596,7 +725,6 @@ export default function SessionManagePage() {
                       <th className="p-2">主治醫師</th>
                       <th className="p-2">住院天數</th>
                       <th className="p-2">診斷</th>
-                      <th className="p-2">照顧者</th>
                       <th className="p-2 text-right">選案</th>
                     </tr>
                   </thead>
@@ -608,7 +736,6 @@ export default function SessionManagePage() {
                         <td className="p-2">{inp.attendingName}</td>
                         <td className="p-2">{inp.admitDays} 天</td>
                         <td className="p-2">{inp.diagnosis}</td>
-                        <td className="p-2">{inp.caregiverName || "-"}</td>
                         <td className="p-2 text-right">
                           <button
                             type="button"
@@ -616,10 +743,10 @@ export default function SessionManagePage() {
                             className={`rounded-md px-2.5 py-1 font-semibold ${
                               inp.selected
                                 ? "bg-emerald-600 text-white"
-                                : "border border-sky-300 bg-white text-sky-700 hover:bg-sky-50"
+                                : "border border-sky-300 bg-white text-sky-700"
                             }`}
                           >
-                            {inp.selected ? "✓ 已選為討論案" : "選為討論案"}
+                            {inp.selected ? "✓ 已選案" : "選為討論案"}
                           </button>
                         </td>
                       </tr>
@@ -628,33 +755,45 @@ export default function SessionManagePage() {
                 </table>
               </div>
             )}
+
+            {/* #14 Admission Note Box */}
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+              <label className="mb-1 block text-xs font-bold text-indigo-900">
+                個案 Admission Note 內容（學員、主治醫師與科部主任皆可同步參閱；修改後點上方「儲存變更」）
+              </label>
+              <textarea
+                rows={4}
+                value={session.admissionNoteText}
+                onChange={(e) => setSession({ ...session, admissionNoteText: e.target.value })}
+                placeholder="可點擊上方「一鍵匯入個案 Admission Note (HIS)」或直接貼上入院病歷摘要..."
+                className="w-full rounded-lg border border-indigo-200 bg-white p-2.5 text-xs leading-relaxed"
+              />
+            </div>
           </section>
         )}
 
-        {/* Section 4: Discussion, Case Summary PDF Attachment & Host Review Preview */}
+        {/* Section 4: Case Summary & Attendance + #11 One-Click Auto-Sign Missing VS + #9 Custom Sign-in Roster */}
         <section className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="text-base font-bold text-slate-800">
-              四、學員 Discussion 與教研部病歷摘要附件
+              四、學員 Discussion、病歷摘要 PDF 與三級簽核進度
             </h2>
-            <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
-              <div className="mb-1 font-semibold text-slate-500">
-                學員繳交內容（{session.discussionAuthorName || "尚未繳交"}）：
+            <div className="rounded-lg bg-slate-50 p-3 text-xs">
+              <div className="font-bold text-slate-700">
+                1. 學員繳交（{session.discussionAuthorName || "未繳交"}）
+                {session.studentSignatureData && " · ✓ 學員已簽名"}
               </div>
-              <div className="max-h-40 overflow-y-auto whitespace-pre-wrap">
-                {session.discussionText || "尚未收到學員 Discussion（請傳送「作業連結」給專師/住院醫師填寫）"}
+              <div className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap text-slate-600">
+                {session.discussionText || "（尚未繳交）"}
               </div>
             </div>
 
-            <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-              <label className="block text-xs font-semibold text-slate-700">
-                教研部上傳病歷摘要 PDF（匯出 PDF 時將自動合併於 Discussion 後方）
-              </label>
+            <div className="space-y-2 border-t border-slate-100 pt-2">
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-sky-300 bg-sky-50/60 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100">
                 <Upload className="h-4 w-4" />
                 {session.caseSummaryFileName
-                  ? `已附加：${session.caseSummaryFileName}（點此更換）`
-                  : "選擇病歷摘要 PDF 檔案"}
+                  ? `已附加病歷摘要 PDF：${session.caseSummaryFileName}`
+                  : "上傳病歷摘要 PDF（匯出 PDF 時自動合併）"}
                 <input
                   type="file"
                   accept="application/pdf"
@@ -663,107 +802,230 @@ export default function SessionManagePage() {
                 />
               </label>
               <textarea
-                rows={3}
+                rows={2}
                 value={session.caseSummaryText}
                 onChange={(e) => setSession({ ...session, caseSummaryText: e.target.value })}
-                placeholder="或輸入去識別化病歷摘要文字備註（點上方「儲存變更」保存）"
+                placeholder="病歷摘要文字備註..."
                 className="w-full rounded-lg border border-slate-300 p-2 text-xs"
               />
             </div>
-          </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-base font-bold text-slate-800">
-              五、主持醫師批改狀態 & 電子簽到名單 ({session.attendances.length} 人)
-            </h2>
+            <div className="rounded-lg bg-teal-50/70 p-3 text-xs">
+              <div className="font-bold text-teal-900">
+                2. 主治醫師批改（{session.hostRating || "待批改"}）
+                {session.hostReviewedAt && " · ✓ 已核章"}
+              </div>
+              <div className="mt-1 text-slate-700">{session.hostComment || "尚未批改"}</div>
+            </div>
 
-            <div className="mt-3 rounded-lg bg-emerald-50/70 p-3 text-xs text-slate-700">
-              <div className="flex items-center justify-between font-semibold text-emerald-900">
-                <span>主持醫師 Comment（評核：{session.hostRating || "待批改"}）</span>
-                {session.hostReviewedAt && (
-                  <span className="inline-flex items-center gap-1 text-emerald-700">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    已核章結案
+            <div className="rounded-lg bg-orange-50/70 p-3 text-xs">
+              <div className="font-bold text-orange-900">
+                3. 科部主任複簽（{session.chiefReviewerName || "待複簽"}）
+                {session.chiefReviewedAt && (
+                  <span className="ml-1 inline-flex items-center gap-0.5 text-emerald-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> 已完成複簽結案
                   </span>
                 )}
               </div>
-              <p className="mt-1 whitespace-pre-wrap">
-                {session.hostComment || "主持醫師尚未透過批改連結填寫 Comment"}
-              </p>
-              {session.hostSignatureData && (
-                <img
-                  src={session.hostSignatureData}
-                  alt="Host signature"
-                  className="mt-2 h-12 rounded border border-emerald-200 bg-white px-2"
-                />
-              )}
+              {session.chiefComment && <div className="mt-1 text-slate-700">{session.chiefComment}</div>}
+            </div>
+          </div>
+
+          {/* Attendance & #9 Custom Roster & #11 One-Click Auto-Sign VS */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-800">
+                五、電子簽到管理（目前 {session.attendances.length} 人）
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowRosterModal(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Users className="h-3.5 w-3.5" />
+                手動修改本場簽到表名單
+              </button>
             </div>
 
-            <div className="mt-4 border-t border-slate-100 pt-3">
-              <div className="mb-2 flex items-center gap-2">
-                <select
-                  value={manualAttendeeId}
-                  onChange={(e) => setManualAttendeeId(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                >
-                  <option value="">選擇人員進行教研部後台補登簽到...</option>
-                  {staff.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.name} ({ROLE_LABELS[st.role]} / {DEPARTMENT_LABELS[st.department]})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={handleAdminManualAttend}
-                  disabled={!manualAttendeeId}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 disabled:opacity-40"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  補登
-                </button>
-              </div>
+            {/* #11 One-click auto-sign missing VS */}
+            <button
+              type="button"
+              onClick={handleAutoSignMissingVS}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-teal-700"
+            >
+              <UserCheck className="h-4 w-4" />
+              課後一鍵補簽「本場未簽名之所有主治醫師」（電子簽到／HIS簽名連結）
+            </button>
 
-              <div className="max-h-48 space-y-1.5 overflow-y-auto">
-                {session.attendances.map((a) => (
-                  <div
-                    key={a.id}
-                    className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs"
-                  >
-                    <div>
-                      <span className="font-semibold text-slate-800">{a.name}</span>
-                      <span className="ml-1.5 text-slate-500">
-                        {ROLE_LABELS[a.role]} ·{" "}
-                        {a.method === "QR" ? "QR簽到" : a.method === "KIOSK" ? "平板傳閱" : "後台補登"}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {a.signatureData && (
-                        <img
-                          src={a.signatureData}
-                          alt={a.name}
-                          className="h-7 w-16 rounded border bg-white object-contain"
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveAttendance(a.id)}
-                        className="text-slate-400 hover:text-rose-600"
-                        title="移除"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
+            <div className="flex items-center gap-2 pt-1">
+              <select
+                value={manualAttendeeId}
+                onChange={(e) => setManualAttendeeId(e.target.value)}
+                className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+              >
+                <option value="">單筆手動補登簽到...</option>
+                {staff.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.name} ({ROLE_LABELS[st.role]} / {DEPARTMENT_LABELS[st.department]})
+                  </option>
                 ))}
-                {session.attendances.length === 0 && (
-                  <p className="py-4 text-center text-xs text-slate-400">尚無簽到紀錄</p>
-                )}
-              </div>
+              </select>
+              <button
+                type="button"
+                onClick={handleAdminManualAttend}
+                disabled={!manualAttendeeId}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 disabled:opacity-40"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                補登
+              </button>
+            </div>
+
+            <div className="max-h-64 space-y-1.5 overflow-y-auto">
+              {session.attendances.map((a) => (
+                <div
+                  key={a.id}
+                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-800">{a.name}</span>
+                    <span className="ml-1.5 text-[11px] text-slate-500">
+                      {ROLE_LABELS[a.role]} ·{" "}
+                      {a.method === "QR"
+                        ? "QR現場"
+                        : a.method === "KIOSK"
+                        ? "平板傳閱"
+                        : a.method === "AUTO_VS"
+                        ? "一鍵補簽VS"
+                        : "後台補登"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {a.signatureData ? (
+                      <img
+                        src={a.signatureData}
+                        alt={a.name}
+                        className="h-7 w-16 rounded border bg-white object-contain"
+                      />
+                    ) : (
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                        電子簽到
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAttendance(a.id)}
+                      className="text-slate-400 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {session.attendances.length === 0 && (
+                <p className="py-6 text-center text-xs text-slate-400">尚無簽到紀錄</p>
+              )}
             </div>
           </div>
         </section>
       </main>
+
+      {/* #9 Per-Session Custom Sign-in Roster Modal */}
+      {showRosterModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  手動修改本場簽到表名單（已自訂 {session.customSignInIds.length} 人）
+                </h3>
+                <p className="text-xs text-slate-500">
+                  勾選本場簽到表應列出之人員；若全部清空則依科別自動帶入。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRosterModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="my-2 flex gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setSession({
+                    ...session,
+                    customSignInIds: staff
+                      .filter(
+                        (s) =>
+                          s.active &&
+                          s.role !== "MA" &&
+                          (session.department === "ALL" || s.department === session.department)
+                      )
+                      .map((s) => s.id),
+                  })
+                }
+                className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700"
+              >
+                全選該科（排除 MA）
+              </button>
+              <button
+                type="button"
+                onClick={() => setSession({ ...session, customSignInIds: [] })}
+                className="rounded border border-slate-200 px-2.5 py-1 text-xs text-slate-600"
+              >
+                清除自訂（恢復自動）
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto pr-1">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {staff
+                  .filter((s) => s.active)
+                  .map((s) => {
+                    const checked = session.customSignInIds.includes(s.id);
+                    return (
+                      <label
+                        key={s.id}
+                        className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                          checked
+                            ? "border-sky-500 bg-sky-50 font-semibold text-sky-900"
+                            : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleCustomSignIn(s.id)}
+                          className="accent-sky-600"
+                        />
+                        <span className="truncate">
+                          {s.name} ({ROLE_LABELS[s.role]})
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  await updateSignInSettings({ customSignInIds: session.customSignInIds });
+                  setShowRosterModal(false);
+                }}
+                className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700"
+              >
+                儲存本場簽到表名單
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

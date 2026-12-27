@@ -17,68 +17,110 @@ model AdminUser {
   createdAt    DateTime @default(now())
 }
 
+model CourseRule {
+  type                  String   @id
+  name                  String
+  shortName             String   @default("")
+  workflowModel         String   @default("CASE") // CASE | JOURNAL | LECTURE
+  description           String   @default("")
+  frequency             String   @default("WEEKLY") // WEEKLY | MONTHLY | QUARTERLY | SEMIANNUAL | AD_HOC
+  frequencyLabel        String   @default("每週一次")
+  department            String   @default("ALL") // INTERNAL | SURGERY | OTHER | ALL
+  defaultDayOfWeek      Int      @default(1)
+  defaultWeekOfMonth    Int      @default(0) // 0=every week or flexible, 1..4=nth week
+  defaultStartTime      String   @default("07:30")
+  defaultEndTime        String   @default("08:30")
+  defaultLocation       String   @default("第一會議室")
+  participantsDesc      String   @default("")
+  rotationDoctorsJson   String   @default("[]")
+  defaultSignInIdsJson  String   @default("[]")
+  skillNotes            String   @default("")
+  colorKey              String   @default("sky")
+  enabled               Boolean  @default(true)
+  updatedAt             DateTime @updatedAt
+}
+
 model Staff {
-  id              String   @id @default(cuid())
-  employeeId      String   @unique
-  name            String
-  role            String   // CHIEF | VS | NP | RESIDENT
-  department      String   // INTERNAL | SURGERY | OTHER
-  subspecialty    String   @default("")
-  email           String   @default("")
-  active          Boolean  @default(true)
-  preferencesJson String   @default("{}")
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id                String   @id @default(cuid())
+  employeeId        String   @unique
+  name              String
+  role              String   // CHIEF | VS | NP | RESIDENT | NURSE | MA
+  department        String   // INTERNAL | SURGERY | RADIOLOGY | PATHOLOGY | OBGYN | PEDS | ER | NANSHI | OTHER
+  subspecialty      String   @default("")
+  email             String   @default("")
+  active            Boolean  @default(true)
+  signatureImageUrl String   @default("") // 未來串接 HIS 主治醫師手繪簽名檔連結
+  preferencesJson   String   @default("{}")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 }
 
 model MeetingSession {
-  id                    String               @id @default(cuid())
-  accessToken           String               @unique
-  type                  String               // MORNING_INTERNAL | MORNING_SURGERY | CASE_CONFERENCE | JOURNAL_CLUB | MM_CONFERENCE | GRAND_ROUND | HOSPITAL_LECTURE
-  department            String               // INTERNAL | SURGERY | ALL
-  title                 String
-  date                  String               // YYYY-MM-DD
-  startTime             String               // HH:mm
-  endTime               String               // HH:mm
-  location              String
-  locked                Boolean              @default(false)
-  status                String               @default("SCHEDULED") // SCHEDULED | LIST_READY | CASE_SELECTED | DISCUSSION_SUBMITTED | SUMMARY_ATTACHED | COMPLETED
-  hostId                String?
-  hostName              String               @default("")
-  presenterId           String?
-  presenterName         String               @default("")
-  // Case & Morning Meeting fields (De-identified during cloud trial)
-  patientChartNo        String               @default("")
-  patientBedNo          String               @default("")
-  patientDiagnosis      String               @default("")
+  id                      String               @id @default(cuid())
+  accessToken             String               @unique
+  type                    String
+  department              String               // INTERNAL | SURGERY | OTHER | ALL
+  title                   String
+  date                    String               // YYYY-MM-DD
+  startTime               String               // HH:mm
+  endTime                 String               // HH:mm
+  location                String
+  locked                  Boolean              @default(false)
+  status                  String               @default("SCHEDULED") // SCHEDULED | LIST_READY | CASE_SELECTED | DISCUSSION_SUBMITTED | SUMMARY_ATTACHED | HOST_REVIEWED | COMPLETED
+  hostId                  String?
+  hostName                String               @default("")
+  presenterId             String?
+  presenterName           String               @default("")
+  // Case / Morning / M&M fields
+  patientChartNo          String               @default("")
+  patientBedNo            String               @default("")
+  patientDiagnosis        String               @default("")
+  // Admission Note (HIS integration)
+  admissionNoteText       String               @default("")
+  admissionNoteFileName   String               @default("")
+  admissionNoteFileData   String               @default("")
   // Journal Club fields
-  journalTitle          String               @default("")
-  articleTitle          String               @default("")
-  journalDate           String               @default("")
+  journalTitle            String               @default("")
+  articleTitle            String               @default("")
+  journalDate             String               @default("")
   // Grand Round & Hospital Lecture fields
-  lectureTopic          String               @default("")
-  speakerAffiliation    String               @default("")
+  lectureTopic            String               @default("")
+  speakerAffiliation      String               @default("")
   // M&M specific fields
-  mmCategory            String               @default("") // MORTALITY | MORBIDITY
-  mmRootCause           String               @default("")
-  mmImprovement         String               @default("")
-  isConfidential        Boolean              @default(false)
-  // Assignment, Case Summary & Review fields
-  discussionText        String               @default("")
-  discussionAuthorId    String?
-  discussionAuthorName  String               @default("")
-  discussionSubmittedAt DateTime?
-  caseSummaryFileName   String               @default("")
-  caseSummaryFileData   String               @default("") // Base64 PDF or storage URL
-  caseSummaryText       String               @default("")
-  hostComment           String               @default("")
-  hostRating            String               @default("")
-  hostSignatureData     String               @default("") // Base64 PNG
-  hostReviewedAt        DateTime?
-  createdAt             DateTime             @default(now())
-  updatedAt             DateTime             @updatedAt
-  inpatients            InpatientCandidate[]
-  attendances           AttendanceRecord[]
+  mmCategory              String               @default("")
+  mmRootCause             String               @default("")
+  mmImprovement           String               @default("")
+  isConfidential          Boolean              @default(false)
+  // Student Discussion & Signature
+  discussionText          String               @default("")
+  discussionAuthorId      String?
+  discussionAuthorName    String               @default("")
+  studentSignatureData    String               @default("")
+  discussionSubmittedAt   DateTime?
+  // Case Summary Attachment
+  caseSummaryFileName     String               @default("")
+  caseSummaryFileData     String               @default("")
+  caseSummaryText         String               @default("")
+  // Teacher Revision, Comment & Signature
+  teacherRevisedText      String               @default("")
+  hostComment             String               @default("")
+  hostRating              String               @default("")
+  hostSignatureData       String               @default("")
+  hostReviewedAt          DateTime?
+  // Department Chief Counter-Signature
+  chiefReviewerName       String               @default("")
+  chiefComment            String               @default("")
+  chiefSignatureData      String               @default("")
+  chiefReviewedAt         DateTime?
+  // Anti-proxy Sign-in Controls & Custom Sign-in Roster
+  signInPin               String               @default("")
+  signInPinRequired       Boolean              @default(false)
+  signInOpen              Boolean              @default(true)
+  customSignInIdsJson     String               @default("[]")
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+  inpatients              InpatientCandidate[]
+  attendances             AttendanceRecord[]
 
   @@index([date])
   @@index([type])
@@ -90,7 +132,7 @@ model InpatientCandidate {
   session       MeetingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   chartNo       String
   bedNo         String
-  department    String         // INTERNAL | SURGERY | OTHER
+  department    String
   attendingName String
   diagnosis     String
   admitDays     Int            @default(1)
@@ -107,11 +149,12 @@ model AttendanceRecord {
   session       MeetingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   staffId       String?
   name          String
-  role          String         // CHIEF | VS | NP | RESIDENT | GUEST
+  role          String
   department    String         @default("")
-  signatureData String         @default("") // Base64 PNG
+  signatureData String         @default("")
   signedAt      DateTime       @default(now())
-  method        String         @default("QR") // QR | KIOSK | ADMIN_MANUAL
+  method        String         @default("QR") // QR | KIOSK | ADMIN_MANUAL | AUTO_VS
+  deviceHash    String         @default("")
   note          String         @default("")
 
   @@index([sessionId])

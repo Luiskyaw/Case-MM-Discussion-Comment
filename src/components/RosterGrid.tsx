@@ -29,6 +29,7 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
   const [message, setMessage] = useState("");
   const [editingPrefId, setEditingPrefId] = useState<string | null>(null);
   const [filterDept, setFilterDept] = useState<string>("ALL");
+  const [search, setSearch] = useState("");
 
   React.useEffect(() => {
     setRows(staff);
@@ -48,13 +49,14 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
       subspecialty: "",
       email: "",
       active: true,
+      signatureImageUrl: "",
       preferences: {
         preferredDays: [],
         avoidDays: [],
         unavailableDates: [],
         preferredTypes: [],
         excludeTypes: [],
-        maxPerMonth: 4,
+        maxPerMonth: 6,
         notes: "",
       },
     };
@@ -81,7 +83,7 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
         throw new Error(d.error || "儲存失敗");
       }
       await onRefresh();
-      setMessage("已成功儲存所有名單與喜好設定！");
+      setMessage("已成功儲存所有名單與排課喜好設定！");
       setTimeout(() => setMessage(""), 3000);
     } catch (e: any) {
       setMessage(`錯誤：${e.message}`);
@@ -100,9 +102,15 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
     await onRefresh();
   };
 
-  const filtered = rows.filter(
-    (r) => filterDept === "ALL" || r.department === filterDept
-  );
+  const filtered = rows.filter((r) => {
+    const deptOk = filterDept === "ALL" || r.department === filterDept;
+    const searchOk =
+      !search.trim() ||
+      r.name.includes(search.trim()) ||
+      r.subspecialty.includes(search.trim()) ||
+      r.employeeId.toLowerCase().includes(search.trim().toLowerCase());
+    return deptOk && searchOk;
+  });
 
   const prefTarget = rows.find((r) => r.id === editingPrefId) || null;
 
@@ -123,11 +131,18 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
   ) => {
     if (!prefTarget) return;
     const current = prefTarget.preferences[field];
+    const otherField = field === "preferredTypes" ? "excludeTypes" : "preferredTypes";
     const next = current.includes(type)
       ? current.filter((t) => t !== type)
       : [...current, type];
+    // Prevent same course being in both preferred and excluded
+    const nextOther = prefTarget.preferences[otherField].filter((t) => t !== type);
     updateRow(prefTarget.id, {
-      preferences: { ...prefTarget.preferences, [field]: next },
+      preferences: {
+        ...prefTarget.preferences,
+        [field]: next,
+        [otherField]: nextOther,
+      },
     });
   };
 
@@ -136,22 +151,32 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div>
           <h2 className="text-lg font-bold text-slate-800">
-            醫師與學員名單輸入格子＆排課喜好設定
+            大千綜合醫院醫師、專師、臨床護理師與 MA 名單＆喜好設定
           </h2>
           <p className="text-xs text-slate-500">
-            直接在表格格子內編輯科主任、主治醫師 (VS)、專師 (NP) 與住院醫師名單，並點擊「喜好設定」調整不可排課日與會議偏好。
+            個人「該主持／排除主持」設定僅供<strong>自動排課</strong>參考，隨時仍可手動新增排課，亦不影響參加與簽到。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜尋姓名/科別..."
+            className="w-36 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+          />
           <select
             value={filterDept}
             onChange={(e) => setFilterDept(e.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
           >
-            <option value="ALL">全部科別 ({rows.length})</option>
-            <option value="INTERNAL">內科系</option>
-            <option value="SURGERY">外科系</option>
-            <option value="OTHER">其他科別</option>
+            <option value="ALL">全部科系 ({rows.length})</option>
+            {Object.entries(DEPARTMENT_LABELS)
+              .filter(([k]) => k !== "ALL")
+              .map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
           </select>
           <button
             type="button"
@@ -186,29 +211,28 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
               <th className="px-3 py-2.5">員編</th>
               <th className="px-3 py-2.5">姓名 *</th>
               <th className="px-3 py-2.5">職級身分</th>
-              <th className="px-3 py-2.5">科別</th>
-              <th className="px-3 py-2.5">次專科 / 職稱</th>
-              <th className="px-3 py-2.5">偏好摘要</th>
+              <th className="px-3 py-2.5">科系</th>
+              <th className="px-3 py-2.5">科別 / 職稱</th>
+              <th className="px-3 py-2.5">自動排課喜好摘要</th>
               <th className="px-3 py-2.5 text-center">啟用</th>
               <th className="px-3 py-2.5 text-right">操作</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filtered.map((row) => (
-              <tr key={row.id} className="hover:bg-slate-50/70">
+              <tr key={row.id} className={`hover:bg-slate-50/70 ${!row.active ? "opacity-55" : ""}`}>
                 <td className="p-2">
                   <input
                     value={row.employeeId}
                     onChange={(e) => updateRow(row.id, { employeeId: e.target.value })}
-                    className="w-24 rounded border border-slate-200 px-2 py-1 text-xs focus:border-sky-500 focus:outline-none"
-                    placeholder="VS1001"
+                    className="w-20 rounded border border-slate-200 px-2 py-1 text-xs focus:border-sky-500 focus:outline-none"
                   />
                 </td>
                 <td className="p-2">
                   <input
                     value={row.name}
                     onChange={(e) => updateRow(row.id, { name: e.target.value })}
-                    className="w-28 rounded border border-slate-200 px-2 py-1 font-medium focus:border-sky-500 focus:outline-none"
+                    className="w-24 rounded border border-slate-200 px-2 py-1 font-medium focus:border-sky-500 focus:outline-none"
                     placeholder="輸入姓名"
                   />
                 </td>
@@ -224,6 +248,8 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
                     <option value="VS">{ROLE_LABELS.VS}</option>
                     <option value="NP">{ROLE_LABELS.NP}</option>
                     <option value="RESIDENT">{ROLE_LABELS.RESIDENT}</option>
+                    <option value="NURSE">{ROLE_LABELS.NURSE}</option>
+                    <option value="MA">{ROLE_LABELS.MA}</option>
                   </select>
                 </td>
                 <td className="p-2">
@@ -236,9 +262,13 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
                     }
                     className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
                   >
-                    <option value="INTERNAL">{DEPARTMENT_LABELS.INTERNAL}</option>
-                    <option value="SURGERY">{DEPARTMENT_LABELS.SURGERY}</option>
-                    <option value="OTHER">{DEPARTMENT_LABELS.OTHER}</option>
+                    {Object.entries(DEPARTMENT_LABELS)
+                      .filter(([k]) => k !== "ALL")
+                      .map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl}
+                        </option>
+                      ))}
                   </select>
                 </td>
                 <td className="p-2">
@@ -246,31 +276,25 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
                     value={row.subspecialty}
                     onChange={(e) => updateRow(row.id, { subspecialty: e.target.value })}
                     className="w-32 rounded border border-slate-200 px-2 py-1 text-xs focus:border-sky-500 focus:outline-none"
-                    placeholder="心臟內科 / 專師"
                   />
                 </td>
                 <td className="p-2 text-xs text-slate-600">
-                  <div className="max-w-[220px] truncate">
-                    {row.preferences.preferredDays.length > 0 && (
-                      <span className="mr-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
-                        喜:{row.preferences.preferredDays.map((d) => WEEKDAY_LABELS[d]).join("/")}
+                  <div className="max-w-[260px] truncate" title={row.preferences.notes}>
+                    {row.preferences.preferredTypes.length > 0 && (
+                      <span className="mr-1 rounded bg-sky-50 px-1.5 py-0.5 text-sky-700">
+                        該主持:{row.preferences.preferredTypes.length}類
                       </span>
                     )}
-                    {row.preferences.avoidDays.length > 0 && (
-                      <span className="mr-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">
-                        避:{row.preferences.avoidDays.map((d) => WEEKDAY_LABELS[d]).join("/")}
+                    {row.preferences.excludeTypes.length > 0 && (
+                      <span className="mr-1 rounded bg-rose-50 px-1.5 py-0.5 text-rose-700">
+                        排除:{row.preferences.excludeTypes.length}類
                       </span>
                     )}
-                    {row.preferences.unavailableDates.length > 0 && (
-                      <span className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700">
-                        休:{row.preferences.unavailableDates.length}日
-                      </span>
+                    {row.preferences.notes ? (
+                      <span className="text-slate-500">{row.preferences.notes}</span>
+                    ) : (
+                      <span className="text-slate-400">一般輪值</span>
                     )}
-                    {row.preferences.preferredDays.length === 0 &&
-                      row.preferences.avoidDays.length === 0 &&
-                      row.preferences.unavailableDates.length === 0 && (
-                        <span className="text-slate-400">一般輪值（月上限 {row.preferences.maxPerMonth} 次）</span>
-                      )}
                   </div>
                 </td>
                 <td className="p-2 text-center">
@@ -307,15 +331,15 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
         </table>
       </div>
 
-      {/* Physician Preferences Modal */}
+      {/* Physician Preferences Modal (#12 & #11 HIS Signature URL) */}
       {prefTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <UserCheck className="h-5 w-5 text-sky-600" />
                 <h3 className="text-lg font-bold text-slate-800">
-                  {prefTarget.name || "未命名人員"} — 個人排課喜好與規則設定
+                  {prefTarget.name || "未命名人員"} — 自動排課喜好＆電子簽章連結設定
                 </h3>
               </div>
               <button
@@ -327,26 +351,82 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
               </button>
             </div>
 
+            <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+              <strong>說明：</strong>以下「該主持」與「排除主持」設定僅作為<strong>自動排課引擎</strong>的排班依據，並非絕對不能排課或不參加，教研部仍可隨時手動新增或調課。
+            </div>
+
             <div className="mt-4 space-y-4 text-sm">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                    偏好排課星期
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1, 2, 3, 4, 5].map((d) => {
+                      const active = prefTarget.preferences.preferredDays.includes(d);
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => toggleDay("preferredDays", d)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                            active
+                              ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                              : "border-slate-200 bg-white text-slate-600"
+                          }`}
+                        >
+                          {WEEKDAY_LABELS[d]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                    盡量避開星期
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1, 2, 3, 4, 5].map((d) => {
+                      const active = prefTarget.preferences.avoidDays.includes(d);
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => toggleDay("avoidDays", d)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                            active
+                              ? "border-amber-500 bg-amber-50 text-amber-800"
+                              : "border-slate-200 bg-white text-slate-600"
+                          }`}
+                        >
+                          {WEEKDAY_LABELS[d]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
               <div>
-                <label className="mb-1.5 block font-semibold text-slate-700">
-                  偏好排課星期（自動排課優先加分）
+                <label className="mb-1.5 block text-xs font-bold text-sky-800">
+                  自動排課「該主持／優先主持」的會議類型
                 </label>
-                <div className="flex flex-wrap gap-2">
-                  {[1, 2, 3, 4, 5].map((d) => {
-                    const active = prefTarget.preferences.preferredDays.includes(d);
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {MEETING_TYPE_LIST.map((mt) => {
+                    const active = prefTarget.preferences.preferredTypes.includes(mt.type);
                     return (
                       <button
-                        key={d}
+                        key={mt.type}
                         type="button"
-                        onClick={() => toggleDay("preferredDays", d)}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                        onClick={() => toggleMeetingType("preferredTypes", mt.type)}
+                        className={`rounded-lg border px-2 py-1.5 text-left text-xs ${
                           active
-                            ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                            ? "border-sky-500 bg-sky-50 font-bold text-sky-800"
                             : "border-slate-200 bg-white text-slate-600"
                         }`}
                       >
-                        {WEEKDAY_LABELS[d]}
+                        {mt.shortLabel}
                       </button>
                     );
                   })}
@@ -354,57 +434,10 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
               </div>
 
               <div>
-                <label className="mb-1.5 block font-semibold text-slate-700">
-                  盡量避開星期（例如門診／開刀／檢查日）
+                <label className="mb-1.5 block text-xs font-bold text-rose-800">
+                  自動排課「排除主持」的會議類型（僅自動排課排除，仍可手動排課）
                 </label>
-                <div className="flex flex-wrap gap-2">
-                  {[1, 2, 3, 4, 5].map((d) => {
-                    const active = prefTarget.preferences.avoidDays.includes(d);
-                    return (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => toggleDay("avoidDays", d)}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
-                          active
-                            ? "border-amber-500 bg-amber-50 text-amber-800"
-                            : "border-slate-200 bg-white text-slate-600"
-                        }`}
-                      >
-                        {WEEKDAY_LABELS[d]}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block font-semibold text-slate-700">
-                  不可排課日期（請假／出國，以逗號分隔，格式 YYYY-MM-DD）
-                </label>
-                <input
-                  value={prefTarget.preferences.unavailableDates.join(", ")}
-                  onChange={(e) =>
-                    updateRow(prefTarget.id, {
-                      preferences: {
-                        ...prefTarget.preferences,
-                        unavailableDates: e.target.value
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      },
-                    })
-                  }
-                  placeholder="例如：2026-12-15, 2026-12-22"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block font-semibold text-slate-700">
-                  排除主持的會議類型（自動排課絕不安排）
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                   {MEETING_TYPE_LIST.map((mt) => {
                     const active = prefTarget.preferences.excludeTypes.includes(mt.type);
                     return (
@@ -412,43 +445,44 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
                         key={mt.type}
                         type="button"
                         onClick={() => toggleMeetingType("excludeTypes", mt.type)}
-                        className={`rounded-lg border px-2.5 py-1.5 text-left text-xs ${
+                        className={`rounded-lg border px-2 py-1.5 text-left text-xs ${
                           active
-                            ? "border-rose-400 bg-rose-50 font-semibold text-rose-700"
+                            ? "border-rose-400 bg-rose-50 font-bold text-rose-700"
                             : "border-slate-200 bg-white text-slate-600"
                         }`}
                       >
-                        {mt.label}
+                        {mt.shortLabel}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    每月主持上限次數
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    不可排課日期（逗號分隔 YYYY-MM-DD）
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    max={15}
-                    value={prefTarget.preferences.maxPerMonth}
+                    value={prefTarget.preferences.unavailableDates.join(", ")}
                     onChange={(e) =>
                       updateRow(prefTarget.id, {
                         preferences: {
                           ...prefTarget.preferences,
-                          maxPerMonth: Number(e.target.value) || 4,
+                          unavailableDates: e.target.value
+                            .split(",")
+                            .map((s) => s.trim())
+                            .filter(Boolean),
                         },
                       })
                     }
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    placeholder="2026-12-15, 2026-12-22"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    備註說明
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    排課時段喜好備註（如：星期二早上、第三週）
                   </label>
                   <input
                     value={prefTarget.preferences.notes}
@@ -457,10 +491,21 @@ export default function RosterGrid({ staff, onRefresh }: RosterGridProps) {
                         preferences: { ...prefTarget.preferences, notes: e.target.value },
                       })
                     }
-                    placeholder="如：週二開刀、週四門診"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  HIS 電子手繪簽名檔連結（預留院內串接；課後一鍵補簽主治醫師時自動帶入）
+                </label>
+                <input
+                  value={prefTarget.signatureImageUrl || ""}
+                  onChange={(e) => updateRow(prefTarget.id, { signatureImageUrl: e.target.value })}
+                  placeholder="https://his.dachien.org.tw/signatures/IM01.png 或 Base64 Data URL"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                />
               </div>
             </div>
 

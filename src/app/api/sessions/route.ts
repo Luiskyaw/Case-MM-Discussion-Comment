@@ -1,15 +1,25 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getSessionByIdOrToken, listSessions, listStaff, saveSession } from "@/lib/store";
+import {
+  getSessionByIdOrToken,
+  listCourseRules,
+  listSessions,
+  listStaff,
+  saveSession,
+} from "@/lib/store";
 import { isAdminAuthenticated } from "@/lib/auth";
 import { validateScheduleConflicts } from "@/lib/scheduler";
-import { MEETING_TYPES, MeetingSession, MeetingType } from "@/types/mededu";
+import { getMeetingConfig, MeetingSession, MeetingType } from "@/types/mededu";
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const month = searchParams.get("month") || undefined;
-    const [sessions, staff] = await Promise.all([listSessions(month), listStaff()]);
+    const type = searchParams.get("type") || undefined;
+    const [sessions, staff] = await Promise.all([
+      listSessions(month, type),
+      listStaff(),
+    ]);
     const conflicts = validateScheduleConflicts(sessions, staff);
     return NextResponse.json({ sessions, conflicts });
   } catch (e: any) {
@@ -23,19 +33,21 @@ export async function POST(req: NextRequest) {
   }
   try {
     const body = (await req.json()) as Partial<MeetingSession>;
-    const type: MeetingType = body.type || "CASE_CONFERENCE";
-    const cfg = MEETING_TYPES[type];
+    const type: MeetingType = body.type || "CASE_INTERNAL";
+    const cfg = getMeetingConfig(type);
+    const rules = await listCourseRules();
+    const matchedRule = rules.find((r) => r.type === type);
 
     const session: MeetingSession = {
       id: crypto.randomUUID(),
       accessToken: crypto.randomBytes(6).toString("hex"),
       type,
-      department: body.department || (type === "MORNING_INTERNAL" ? "INTERNAL" : type === "MORNING_SURGERY" ? "SURGERY" : "ALL"),
-      title: body.title || cfg.label,
+      department: body.department || matchedRule?.department || "ALL",
+      title: body.title || matchedRule?.name || cfg.label,
       date: body.date || new Date().toISOString().slice(0, 10),
-      startTime: body.startTime || cfg.defaultStartTime,
-      endTime: body.endTime || cfg.defaultEndTime,
-      location: body.location || cfg.defaultLocation,
+      startTime: body.startTime || matchedRule?.defaultStartTime || cfg.defaultStartTime,
+      endTime: body.endTime || matchedRule?.defaultEndTime || cfg.defaultEndTime,
+      location: body.location || matchedRule?.defaultLocation || cfg.defaultLocation,
       locked: body.locked ?? true,
       status: "SCHEDULED",
       hostId: body.hostId ?? null,
@@ -45,6 +57,9 @@ export async function POST(req: NextRequest) {
       patientChartNo: body.patientChartNo || "",
       patientBedNo: body.patientBedNo || "",
       patientDiagnosis: body.patientDiagnosis || "",
+      admissionNoteText: "",
+      admissionNoteFileName: "",
+      admissionNoteFileData: "",
       journalTitle: body.journalTitle || "",
       articleTitle: body.articleTitle || "",
       journalDate: body.journalDate || "",
@@ -53,18 +68,29 @@ export async function POST(req: NextRequest) {
       mmCategory: body.mmCategory || "",
       mmRootCause: body.mmRootCause || "",
       mmImprovement: body.mmImprovement || "",
-      isConfidential: body.isConfidential ?? type === "MM_CONFERENCE",
+      isConfidential:
+        body.isConfidential ?? (type === "MM_INTERNAL" || type === "MM_SURGERY"),
       discussionText: "",
       discussionAuthorId: null,
       discussionAuthorName: "",
+      studentSignatureData: "",
       discussionSubmittedAt: null,
       caseSummaryFileName: "",
       caseSummaryFileData: "",
       caseSummaryText: "",
+      teacherRevisedText: "",
       hostComment: "",
       hostRating: "",
       hostSignatureData: "",
       hostReviewedAt: null,
+      chiefReviewerName: "",
+      chiefComment: "",
+      chiefSignatureData: "",
+      chiefReviewedAt: null,
+      signInPin: String(Math.floor(1000 + Math.random() * 9000)),
+      signInPinRequired: true,
+      signInOpen: true,
+      customSignInIds: [...(matchedRule?.defaultSignInIds || [])],
       inpatients: [],
       attendances: [],
     };
@@ -76,7 +102,6 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// Swap two sessions' dates/times or hosts (Drag & Drop / Quick Swap)
 export async function PATCH(req: NextRequest) {
   if (!(await isAdminAuthenticated())) {
     return NextResponse.json({ error: "需要教研部管理員權限" }, { status: 401 });

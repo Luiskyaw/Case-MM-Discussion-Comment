@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { SYSTEM_TITLE } from "@/types/mededu";
 
 export const metadata: Metadata = {
-  title: "教研部課程自動排課與作業系統 | MedEdu Scheduler",
-  description: "醫院教學研究部 7 大會議自動排課、電子簽到、作業繳交批改與多格式匯出系統",
+  title: SYSTEM_TITLE,
+  description: "大千綜合醫院教學研究部 18 類課程自動排課、防代簽電子簽到、紅字批改與科部主任複簽系統",
 };
 
 export default function RootLayout({
